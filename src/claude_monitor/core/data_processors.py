@@ -5,7 +5,7 @@ code duplication across different components.
 """
 
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from claude_monitor.utils.time_utils import TimezoneHandler
 
@@ -68,7 +68,57 @@ class TokenExtractor:
     """Unified token extraction utilities."""
 
     @staticmethod
-    def extract_tokens(data: Dict[str, Any]) -> Dict[str, int]:
+    def _token_sources(data: Dict[str, Any]) -> List[Any]:
+        """Candidate usage objects, in the order token counts are looked up."""
+        token_sources: List[Any] = []
+        message = data.get("message")
+        message_usage = (
+            [message["usage"]]
+            if isinstance(message, dict) and "usage" in message
+            else []
+        )
+        top_usage = [data["usage"]] if "usage" in data else []
+
+        if data.get("type") == "assistant":
+            token_sources.extend(message_usage + top_usage)
+        else:
+            token_sources.extend(top_usage + message_usage)
+        token_sources.append(data)
+        return token_sources
+
+    @staticmethod
+    def _input_output(source: Dict[str, Any]) -> Tuple[Any, Any]:
+        input_tokens = (
+            source.get("input_tokens", 0)
+            or source.get("inputTokens", 0)
+            or source.get("prompt_tokens", 0)
+            or 0
+        )
+        output_tokens = (
+            source.get("output_tokens", 0)
+            or source.get("outputTokens", 0)
+            or source.get("completion_tokens", 0)
+            or 0
+        )
+        return input_tokens, output_tokens
+
+    @classmethod
+    def select_usage_source(cls, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """The usage object extract_tokens takes its counts from, or None.
+
+        Usage metadata (``speed``, ``inference_geo``) must be read from this same
+        object so it always matches the token counts it prices.
+        """
+        for source in cls._token_sources(data):
+            if not isinstance(source, dict):
+                continue
+            input_tokens, output_tokens = cls._input_output(source)
+            if input_tokens > 0 or output_tokens > 0:
+                return source
+        return None
+
+    @classmethod
+    def extract_tokens(cls, data: Dict[str, Any]) -> Dict[str, int]:
         """Extract token counts from data in standardized format.
 
         Args:
@@ -90,30 +140,7 @@ class TokenExtractor:
             "total_tokens": 0,
         }
 
-        token_sources: List[Dict[str, Any]] = []
-
-        is_assistant: bool = data.get("type") == "assistant"
-
-        if is_assistant:
-            if (
-                "message" in data
-                and isinstance(data["message"], dict)
-                and "usage" in data["message"]
-            ):
-                token_sources.append(data["message"]["usage"])
-            if "usage" in data:
-                token_sources.append(data["usage"])
-            token_sources.append(data)
-        else:
-            if "usage" in data:
-                token_sources.append(data["usage"])
-            if (
-                "message" in data
-                and isinstance(data["message"], dict)
-                and "usage" in data["message"]
-            ):
-                token_sources.append(data["message"]["usage"])
-            token_sources.append(data)
+        token_sources = cls._token_sources(data)
 
         logger.debug(f"TokenExtractor: Checking {len(token_sources)} token sources")
 
@@ -121,19 +148,7 @@ class TokenExtractor:
             if not isinstance(source, dict):
                 continue
 
-            input_tokens = (
-                source.get("input_tokens", 0)
-                or source.get("inputTokens", 0)
-                or source.get("prompt_tokens", 0)
-                or 0
-            )
-
-            output_tokens = (
-                source.get("output_tokens", 0)
-                or source.get("outputTokens", 0)
-                or source.get("completion_tokens", 0)
-                or 0
-            )
+            input_tokens, output_tokens = cls._input_output(source)
 
             cache_creation = (
                 source.get("cache_creation_tokens", 0)

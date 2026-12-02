@@ -316,16 +316,11 @@ def _map_to_usage_entry(
 
         model = DataConverter.extract_model_name(data, default="unknown")
 
-        usage_extra: Dict[str, Any] = {}
-        for candidate in (
-            (data.get("message") or {}).get("usage")
-            if isinstance(data.get("message"), dict)
-            else None,
-            data.get("usage"),
-        ):
-            if isinstance(candidate, dict):
-                usage_extra = candidate
-                break
+        # Metadata from the same usage object the token counts came from.
+        usage_source = TokenExtractor.select_usage_source(data)
+        usage_extra: Dict[str, Any] = (
+            usage_source if isinstance(usage_source, dict) else {}
+        )
 
         entry_data: Dict[str, Any] = {
             FIELD_MODEL: model,

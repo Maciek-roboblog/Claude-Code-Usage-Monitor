@@ -191,3 +191,50 @@ class TestTokenExtractor1h:
             {"usage": {"input_tokens": 1, "cache_creation_input_tokens": 5}}
         )
         assert t["cache_creation_1h_tokens"] == 0
+
+
+class TestUsageMetadataSource:
+    """speed / inference_geo come from the same usage object as the tokens."""
+
+    def test_assistant_empty_message_usage_uses_top_level(self) -> None:
+        data = {
+            "type": "assistant",
+            "message": {"usage": {}},
+            "usage": {"input_tokens": 10, "output_tokens": 5, "speed": "fast"},
+        }
+        source = TokenExtractor.select_usage_source(data)
+        assert source is data["usage"]
+        assert TokenExtractor.extract_tokens(data)["input_tokens"] == 10
+
+    def test_non_assistant_prefers_top_level_like_tokens(self) -> None:
+        data = {
+            "type": "user",
+            "usage": {"input_tokens": 3, "output_tokens": 1, "inference_geo": "us"},
+            "message": {
+                "usage": {"input_tokens": 9, "output_tokens": 9, "speed": "fast"}
+            },
+        }
+        source = TokenExtractor.select_usage_source(data)
+        assert source is data["usage"]
+        assert TokenExtractor.extract_tokens(data)["input_tokens"] == 3
+
+    def test_no_tokens_anywhere(self) -> None:
+        assert TokenExtractor.select_usage_source({"type": "assistant"}) is None
+
+    def test_reader_applies_fast_from_token_source(self) -> None:
+        from datetime import datetime, timezone
+
+        from claude_monitor.data.reader import _map_to_usage_entry
+        from claude_monitor.utils.time_utils import TimezoneHandler
+
+        data = {
+            "type": "assistant",
+            "timestamp": datetime(2026, 12, 1, tzinfo=timezone.utc).isoformat(),
+            "message": {"model": "claude-opus-5-5", "usage": {}},
+            "usage": {"input_tokens": 1_000_000, "output_tokens": 0, "speed": "fast"},
+        }
+        entry = _map_to_usage_entry(
+            data, CostMode.CALCULATED, TimezoneHandler(), PricingCalculator()
+        )
+        assert entry is not None
+        assert entry.cost_usd == pytest.approx(8.0)  # Opus 5.5 fast input

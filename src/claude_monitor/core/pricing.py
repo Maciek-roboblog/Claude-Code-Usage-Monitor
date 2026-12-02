@@ -6,9 +6,12 @@ based on token usage and model pricing. It supports all Claude model types
 with caching.
 """
 
+import logging
 from typing import Any, Dict, Optional
 
 from claude_monitor.core.models import CostMode, TokenCounts, normalize_model_name
+
+logger = logging.getLogger(__name__)
 
 
 class PricingCalculator:
@@ -340,6 +343,11 @@ class PricingCalculator:
         )
 
         if is_fast and self._use_default_pricing:
+            if normalized not in self.FAST_MODE_PRICING:
+                logger.debug(
+                    f"Fast mode on {model}: no fast-mode rate known, "
+                    "billing at the standard rate (may underestimate)"
+                )
             cost *= self.FAST_MODE_PRICING.get(normalized, 1.0)
         if is_us:
             cost *= self.US_GEO_MULTIPLIER
