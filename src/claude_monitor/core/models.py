@@ -2,6 +2,7 @@
 Core data structures for usage tracking, session management, and token calculations.
 """
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -45,6 +46,9 @@ class TokenCounts:
     output_tokens: int = 0
     cache_creation_tokens: int = 0
     cache_read_tokens: int = 0
+    # Part of cache_creation_tokens written with the 1-hour TTL (already included
+    # in cache_creation_tokens; the rest is priced as 5-minute writes).
+    cache_creation_1h_tokens: int = 0
 
     @property
     def total_tokens(self) -> int:
@@ -120,6 +124,26 @@ class SessionBlock:
         return max(duration, 1.0)
 
 
+# Generation 5+ ids: family-MAJOR[-MINOR], optionally followed by a -YYYYMMDD date,
+# a -fast variant or a [1m] context suffix.
+_GEN5_RE = re.compile(
+    r"(?:^|[^a-z0-9])(?:claude-)?"
+    r"(opus|sonnet|haiku|fable|mythos)-(\d{1,2})(?:-(\d{1,2}))?"
+    r"(?=$|-\d{8}|-fast|\[|@|:|-v\d)"
+)
+
+
+def _normalize_gen5_plus(model_lower: str) -> Optional[str]:
+    """Return ``claude-<family>-<major>[-<minor>]`` for generation 5+ ids, else None."""
+    match = _GEN5_RE.search(model_lower)
+    if not match:
+        return None
+    family, major, minor = match.groups()
+    if int(major) < 5:
+        return None
+    return f"claude-{family}-{major}" + (f"-{minor}" if minor else "")
+
+
 def normalize_model_name(model: str) -> str:
     """Normalize model name for consistent usage across the application.
 
@@ -142,6 +166,10 @@ def normalize_model_name(model: str) -> str:
         return ""
 
     model_lower = model.lower()
+
+    gen5_plus = _normalize_gen5_plus(model_lower)
+    if gen5_plus:
+        return gen5_plus
 
     if (
         "claude-opus-4-" in model_lower

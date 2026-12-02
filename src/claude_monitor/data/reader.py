@@ -316,12 +316,21 @@ def _map_to_usage_entry(
 
         model = DataConverter.extract_model_name(data, default="unknown")
 
+        # Metadata from the same usage object the token counts came from.
+        usage_source = TokenExtractor.select_usage_source(data)
+        usage_extra: Dict[str, Any] = (
+            usage_source if isinstance(usage_source, dict) else {}
+        )
+
         entry_data: Dict[str, Any] = {
             FIELD_MODEL: model,
             TOKEN_INPUT: token_data["input_tokens"],
             TOKEN_OUTPUT: token_data["output_tokens"],
             "cache_creation_tokens": token_data.get("cache_creation_tokens", 0),
             "cache_read_tokens": token_data.get("cache_read_tokens", 0),
+            "cache_creation_1h_tokens": token_data.get("cache_creation_1h_tokens", 0),
+            "speed": usage_extra.get("speed"),
+            "inference_geo": usage_extra.get("inference_geo"),
             FIELD_COST_USD: data.get("cost") or data.get(FIELD_COST_USD),
         }
         cost_usd = pricing_calculator.calculate_cost_for_entry(entry_data, mode)
