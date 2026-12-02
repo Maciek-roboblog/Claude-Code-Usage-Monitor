@@ -86,6 +86,7 @@ class TokenExtractor:
             "output_tokens": 0,
             "cache_creation_tokens": 0,
             "cache_read_tokens": 0,
+            "cache_creation_1h_tokens": 0,
             "total_tokens": 0,
         }
 
@@ -148,6 +149,13 @@ class TokenExtractor:
                 or 0
             )
 
+            cache_detail = source.get("cache_creation")
+            cache_1h = (
+                cache_detail.get("ephemeral_1h_input_tokens", 0)
+                if isinstance(cache_detail, dict)
+                else 0
+            ) or 0
+
             if input_tokens > 0 or output_tokens > 0:
                 tokens.update(
                     {
@@ -155,6 +163,9 @@ class TokenExtractor:
                         "output_tokens": int(output_tokens),
                         "cache_creation_tokens": int(cache_creation),
                         "cache_read_tokens": int(cache_read),
+                        "cache_creation_1h_tokens": min(
+                            int(cache_1h), int(cache_creation)
+                        ),
                         "total_tokens": int(
                             input_tokens + output_tokens + cache_creation + cache_read
                         ),
