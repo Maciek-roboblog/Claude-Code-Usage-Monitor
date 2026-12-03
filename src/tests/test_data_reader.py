@@ -6,6 +6,7 @@ Covers file reading, data filtering, mapping, and error handling scenarios.
 """
 
 import json
+import os
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -194,6 +195,45 @@ class TestLoadUsageEntries:
             call_args = mock_find.call_args[0]
             path_str = str(call_args[0])
             assert ".claude/projects" in path_str
+
+    def test_load_usage_entries_skips_files_modified_before_the_window(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            now = datetime.now(timezone.utc)
+            recent_ts = (now - timedelta(minutes=5)).isoformat()
+            stale_ts = (now - timedelta(minutes=1)).isoformat()
+
+            def row(message_id: str, timestamp: str) -> dict[str, Any]:
+                return {
+                    "timestamp": timestamp,
+                    "message": {
+                        "usage": {"input_tokens": 10, "output_tokens": 4},
+                        "model": "claude-sonnet-4-20250514",
+                        "id": message_id,
+                    },
+                    "requestId": f"{message_id}-req",
+                }
+
+            recent = temp_path / "recent.jsonl"
+            stale = temp_path / "stale.jsonl"
+            recent.write_text(json.dumps(row("recent-id", recent_ts)) + "\n")
+            stale.write_text(json.dumps(row("stale-id", stale_ts)) + "\n")
+            old_mtime = (now - timedelta(days=30)).timestamp()
+            os.utime(stale, (old_mtime, old_mtime))
+
+            entries, _ = load_usage_entries(data_path=str(temp_path), hours_back=24)
+            message_ids = {entry.message_id for entry in entries}
+
+            assert "recent-id" in message_ids
+            assert "stale-id" not in message_ids
+
+            raw_entries = load_all_raw_entries(str(temp_path))
+            raw_ids = {
+                entry.get("message", {}).get("id")
+                for entry in raw_entries
+                if isinstance(entry.get("message"), dict)
+            }
+            assert raw_ids == {"recent-id", "stale-id"}
 
 
 class TestLoadAllRawEntries:
