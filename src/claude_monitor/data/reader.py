@@ -90,7 +90,8 @@ def load_usage_entries(
     files_by_source: List[Tuple[Path, Dict[str, Any]]] = []
     for path in data_paths:
         files_by_source.extend(
-            (file_path, _source_for_path(path)) for file_path in _find_jsonl_files(path)
+            (file_path, _source_for_path(path))
+            for file_path in _find_jsonl_files(path, cutoff_time)
         )
 
     jsonl_files = [file_path for file_path, _source in files_by_source]
@@ -162,12 +163,27 @@ def load_all_raw_entries(data_path: DataPathInput = None) -> List[Dict[str, Any]
     return all_raw_entries
 
 
-def _find_jsonl_files(data_path: Path) -> List[Path]:
-    """Find all .jsonl files in the data directory."""
+def _find_jsonl_files(
+    data_path: Path, cutoff_time: Optional[datetime] = None
+) -> List[Path]:
+    """Find .jsonl files in the data directory.
+
+    A file last modified before ``cutoff_time`` cannot hold an entry inside
+    the window. Resume and compact rewrite the session file, which updates
+    its mtime, so those files are still read.
+    """
     if not data_path.exists():
         logger.warning("Data path does not exist: %s", data_path)
         return []
-    return list(data_path.rglob("*.jsonl"))
+
+    files: List[Path] = []
+    for path in data_path.rglob("*.jsonl"):
+        if cutoff_time is not None:
+            modified = datetime.fromtimestamp(path.stat().st_mtime, tz=tz.utc)
+            if modified < cutoff_time:
+                continue
+        files.append(path)
+    return files
 
 
 def _process_single_file(
