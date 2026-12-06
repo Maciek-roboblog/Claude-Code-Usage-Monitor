@@ -235,6 +235,17 @@ class TestLoadUsageEntries:
             }
             assert raw_ids == {"recent-id", "stale-id"}
 
+    def test_find_jsonl_files_keeps_a_file_whose_metadata_cannot_be_read(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            unreadable = Mock(spec=Path)
+            unreadable.stat.side_effect = OSError("gone")
+            cutoff = datetime.now(timezone.utc) - timedelta(hours=1)
+
+            with patch.object(Path, "rglob", return_value=[unreadable]):
+                files = _find_jsonl_files(Path(temp_dir), cutoff)
+
+            assert files == [unreadable]
+
 
 class TestLoadAllRawEntries:
     """Test the load_all_raw_entries function."""

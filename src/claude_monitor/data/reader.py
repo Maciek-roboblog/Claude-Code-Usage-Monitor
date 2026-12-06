@@ -179,7 +179,13 @@ def _find_jsonl_files(
     files: List[Path] = []
     for path in data_path.rglob("*.jsonl"):
         if cutoff_time is not None:
-            modified = datetime.fromtimestamp(path.stat().st_mtime, tz=tz.utc)
+            try:
+                modified = datetime.fromtimestamp(path.stat().st_mtime, tz=tz.utc)
+            except OSError:
+                # A broken symlink or a file removed after discovery. Keep the
+                # path so _process_single_file logs it and the others still load.
+                files.append(path)
+                continue
             if modified < cutoff_time:
                 continue
         files.append(path)
