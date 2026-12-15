@@ -1,11 +1,10 @@
 """Comprehensive tests for time_utils module."""
 
-import locale
 import platform
 import sys
 from datetime import datetime
 from typing import List
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 import pytest
 import pytz
@@ -21,6 +20,25 @@ from claude_monitor.utils.time_utils import (
     get_time_format_preference,
     percentage,
 )
+
+
+@pytest.fixture
+def windows_locale(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    """Windows exposes setlocale but no nl_langinfo or format constants."""
+    locale = Mock(spec=["LC_TIME", "setlocale"])
+    monkeypatch.setattr("claude_monitor.utils.time_utils.locale", locale)
+    return locale
+
+
+@pytest.fixture
+def windows_registry(
+    monkeypatch: pytest.MonkeyPatch, windows_locale: Mock
+) -> MagicMock:
+    """Simulate Windows time settings without touching the host registry or locale."""
+    registry = MagicMock()
+    monkeypatch.setitem(sys.modules, "winreg", registry)
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    return registry
 
 
 class TestTimeFormatDetector:
@@ -98,42 +116,40 @@ class TestTimeFormatDetector:
         result = TimeFormatDetector.detect_from_timezone("America/New_York")
         assert result is None
 
-    @patch("locale.setlocale")
-    @patch("locale.nl_langinfo")
-    def test_detect_from_locale_12h_ampm(
-        self, mock_langinfo: Mock, mock_setlocale: Mock
-    ) -> None:
+    @patch("claude_monitor.utils.time_utils.locale")
+    def test_detect_from_locale_12h_ampm(self, locale: Mock) -> None:
         """Test locale detection for 12h format with AM/PM."""
-        mock_langinfo.side_effect = lambda x: (
-            "%I:%M:%S %p" if x == locale.T_FMT_AMPM else ""
-        )
+        locale.nl_langinfo.return_value = "%I:%M:%S %p"
 
-        result = TimeFormatDetector.detect_from_locale()
-        assert result is True
+        assert TimeFormatDetector.detect_from_locale() is True
+        locale.nl_langinfo.assert_called_once_with(locale.T_FMT_AMPM)
 
-    @patch("locale.setlocale")
-    @patch("locale.nl_langinfo")
-    def test_detect_from_locale_12h_dt_fmt(
-        self, mock_langinfo: Mock, mock_setlocale: Mock
-    ) -> None:
+    @patch("claude_monitor.utils.time_utils.locale")
+    def test_detect_from_locale_12h_dt_fmt(self, locale: Mock) -> None:
         """Test locale detection for 12h format with %p in D_T_FMT."""
-        mock_langinfo.side_effect = lambda x: (
-            "%m/%d/%Y %I:%M:%S %p" if x == locale.D_T_FMT else ""
-        )
+        locale.nl_langinfo.side_effect = ["", "%m/%d/%Y %I:%M:%S %p"]
 
-        result = TimeFormatDetector.detect_from_locale()
-        assert result is True
+        assert TimeFormatDetector.detect_from_locale() is True
+        assert locale.nl_langinfo.call_args_list == [
+            call(locale.T_FMT_AMPM),
+            call(locale.D_T_FMT),
+        ]
 
-    @patch("locale.setlocale")
-    @patch("locale.nl_langinfo")
-    def test_detect_from_locale_24h(
-        self, mock_langinfo: Mock, mock_setlocale: Mock
-    ) -> None:
+    @patch("claude_monitor.utils.time_utils.locale")
+    def test_detect_from_locale_24h(self, locale: Mock) -> None:
         """Test locale detection for 24h format."""
-        mock_langinfo.side_effect = lambda x: "%H:%M:%S" if x == locale.D_T_FMT else ""
+        locale.nl_langinfo.side_effect = ["", "%H:%M:%S"]
 
-        result = TimeFormatDetector.detect_from_locale()
-        assert result is False
+        assert TimeFormatDetector.detect_from_locale() is False
+        assert locale.nl_langinfo.call_args_list == [
+            call(locale.T_FMT_AMPM),
+            call(locale.D_T_FMT),
+        ]
+
+    def test_detect_from_locale_without_langinfo(self, windows_locale: Mock) -> None:
+        """A missing POSIX locale API should default to 24h."""
+        assert TimeFormatDetector.detect_from_locale() is False
+        windows_locale.setlocale.assert_called_once_with(windows_locale.LC_TIME, "")
 
     @patch("locale.setlocale")
     def test_detect_from_locale_exception(self, mock_setlocale: Mock) -> None:
@@ -221,59 +237,33 @@ class TestTimeFormatDetector:
         result = TimeFormatDetector.detect_from_system()
         assert result == "24h"
 
-    @pytest.mark.skipif(platform.system() != "Windows", reason="Windows-specific test")
-    @patch("platform.system")
-    def test_detect_from_system_windows_12h(self, mock_system: Mock) -> None:
+    def test_detect_from_system_windows_12h(self, windows_registry: MagicMock) -> None:
         """Test Windows system detection for 12h format."""
-        mock_system.return_value = "Windows"
+        windows_registry.QueryValueEx.return_value = ("h:mm:ss tt", None)
 
-        import sys
+        assert TimeFormatDetector.detect_from_system() == "12h"
+        windows_registry.QueryValueEx.assert_called_once()
 
-        if "winreg" not in sys.modules:
-            sys.modules["winreg"] = Mock()
-
-        with patch("winreg.OpenKey"):
-            with patch("winreg.QueryValueEx") as mock_query:
-                mock_query.return_value = ("h:mm:ss tt", None)
-
-                result = TimeFormatDetector.detect_from_system()
-                assert result == "12h"
-
-    @pytest.mark.skipif(platform.system() != "Windows", reason="Windows-specific test")
-    @patch("platform.system")
-    def test_detect_from_system_windows_24h(self, mock_system: Mock) -> None:
+    def test_detect_from_system_windows_24h(self, windows_registry: MagicMock) -> None:
         """Test Windows system detection for 24h format."""
-        mock_system.return_value = "Windows"
+        windows_registry.QueryValueEx.return_value = ("HH:mm:ss", None)
 
-        import sys
+        assert TimeFormatDetector.detect_from_system() == "24h"
+        windows_registry.QueryValueEx.assert_called_once()
 
-        if "winreg" not in sys.modules:
-            sys.modules["winreg"] = Mock()
+    def test_detect_from_system_windows_exception(
+        self, windows_registry: MagicMock
+    ) -> None:
+        """A registry failure should fall back to locale detection."""
+        windows_registry.OpenKey.side_effect = OSError("Registry error")
 
-        with patch("winreg.OpenKey"):
-            with patch("winreg.QueryValueEx") as mock_query:
-                mock_query.return_value = ("HH:mm:ss", None)
+        with patch.object(
+            TimeFormatDetector, "detect_from_locale", return_value=True
+        ) as fallback:
+            assert TimeFormatDetector.detect_from_system() == "12h"
 
-                result = TimeFormatDetector.detect_from_system()
-                assert result == "24h"
-
-    @pytest.mark.skipif(platform.system() != "Windows", reason="Windows-specific test")
-    @patch("platform.system")
-    def test_detect_from_system_windows_exception(self, mock_system: Mock) -> None:
-        """Test Windows system detection with exception."""
-        mock_system.return_value = "Windows"
-
-        import sys
-
-        if "winreg" not in sys.modules:
-            sys.modules["winreg"] = Mock()
-
-        with patch("winreg.OpenKey", side_effect=Exception("Registry error")):
-            with patch.object(
-                TimeFormatDetector, "detect_from_locale", return_value=True
-            ):
-                result = TimeFormatDetector.detect_from_system()
-                assert result == "12h"
+        windows_registry.OpenKey.assert_called_once()
+        fallback.assert_called_once_with()
 
     @patch("platform.system")
     def test_detect_from_system_unknown_platform(self, mock_system: Mock) -> None:

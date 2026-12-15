@@ -317,10 +317,11 @@ class TestTimezonePreferenceDetection:
         """Test that _detect_timezone_time_preference delegates correctly."""
         # This function delegates to get_time_format_preference
         with patch(
-            "claude_monitor.utils.time_utils.get_time_format_preference",
+            "claude_monitor.utils.timezone.get_time_format_preference",
             return_value=True,
-        ):
+        ) as preference:
             result = _detect_timezone_time_preference()
+            preference.assert_called_once_with(None)
             assert result is True
 
     def test_detect_timezone_time_preference_with_args(self) -> None:
@@ -329,8 +330,9 @@ class TestTimezonePreferenceDetection:
         mock_args.time_format = "24h"
 
         with patch(
-            "claude_monitor.utils.time_utils.get_time_format_preference",
+            "claude_monitor.utils.timezone.get_time_format_preference",
             return_value=False,
-        ):
+        ) as preference:
             result = _detect_timezone_time_preference(mock_args)
+            preference.assert_called_once_with(mock_args)
             assert result is False

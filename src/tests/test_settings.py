@@ -661,6 +661,7 @@ class TestSettings:
 
     def test_to_namespace(self) -> None:
         """Test conversion to argparse.Namespace."""
+        log_file = Path("/tmp/test.log")
         settings = Settings(
             plan="pro",
             timezone="UTC",
@@ -671,7 +672,7 @@ class TestSettings:
             custom_limit_tokens=1000,
             time_format="24h",
             log_level="DEBUG",
-            log_file=Path("/tmp/test.log"),
+            log_file=log_file,
             version=True,
             _cli_parse_args=[],
         )
@@ -688,7 +689,7 @@ class TestSettings:
         assert namespace.custom_limit_tokens == 1000
         assert namespace.time_format == "24h"
         assert namespace.log_level == "DEBUG"
-        assert namespace.log_file == "/tmp/test.log"
+        assert namespace.log_file == str(log_file)
         assert namespace.version is True
 
     def test_to_namespace_none_values(self) -> None:
