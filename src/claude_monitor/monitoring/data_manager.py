@@ -150,6 +150,11 @@ class DataManager:
         self._cache_timestamp = time.time()
 
     @property
+    def file_cache(self) -> UsageFileCache:
+        """Share parsed files with startup analysis for this monitor only."""
+        return self._file_cache
+
+    @property
     def cache_age(self) -> float:
         """Get age of cached data in seconds."""
         if self._cache_timestamp is None:

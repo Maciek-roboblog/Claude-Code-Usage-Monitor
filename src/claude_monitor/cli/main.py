@@ -25,6 +25,7 @@ from claude_monitor.core.plans import Plans, PlanType, get_token_limit
 from claude_monitor.core.settings import Settings
 from claude_monitor.data.aggregator import UsageAggregator
 from claude_monitor.data.analysis import analyze_usage
+from claude_monitor.data.file_cache import UsageFileCache
 from claude_monitor.data.reports import build_warehouse_report, format_report_csv
 from claude_monitor.data.warehouse import UsageWarehouse, default_warehouse_path
 from claude_monitor.error_handling import report_error
@@ -438,7 +439,15 @@ def _run_monitoring(args: argparse.Namespace) -> None:
             _run_table_view(args, data_path, view_mode, console)
             return
 
-        token_limit: int = _get_initial_token_limit(args, data_path)
+        # Warm this monitor's file cache during custom P90 estimation. The
+        # first refresh still checks for writes and recomputes the window.
+        orchestrator = MonitoringOrchestrator(
+            update_interval=getattr(args, "refresh_rate", 10),
+            data_path=data_path_values,
+        )
+        token_limit: int = _get_initial_token_limit(
+            args, data_path, file_cache=orchestrator.data_manager.file_cache
+        )
 
         display_controller = DisplayController()
         display_controller.live_manager._console = console
@@ -467,12 +476,6 @@ def _run_monitoring(args: argparse.Namespace) -> None:
             live_display_active = True
             live_display.update(loading_display)
 
-            orchestrator = MonitoringOrchestrator(
-                update_interval=(
-                    args.refresh_rate if hasattr(args, "refresh_rate") else 10
-                ),
-                data_path=data_path_values,
-            )
             orchestrator.set_args(args)
 
             # Setup monitoring callback
@@ -590,7 +593,10 @@ def _run_monitoring(args: argparse.Namespace) -> None:
 
 
 def _get_initial_token_limit(
-    args: argparse.Namespace, data_path: Union[str, Path, List[str]]
+    args: argparse.Namespace,
+    data_path: Union[str, Path, List[str]],
+    *,
+    file_cache: Optional[UsageFileCache] = None,
 ) -> int:
     """Get initial token limit for the plan."""
     logger = logging.getLogger(__name__)
@@ -616,6 +622,7 @@ def _get_initial_token_limit(
                 hours_back=96 * 2,
                 quick_start=False,
                 use_cache=False,
+                file_cache=file_cache,
                 data_path=data_path,
                 filter_models=getattr(args, "filter_models", "all"),
             )

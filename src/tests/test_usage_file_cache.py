@@ -331,3 +331,60 @@ def test_missing_ids_and_oversized_metadata(tmp_path, reads):
         assert len(load_usage_entries(tmp_path, file_cache=cache)[0]) == 2
     assert cache._files == {}
     assert reads == [file, file, file]
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_live_custom_p90_reuses_only_unchanged_files(
+    tmp_path, reads, monkeypatch, changed
+):
+    """Run startup and the first real fetch without a terminal or background thread."""
+    from argparse import Namespace
+    from importlib import import_module
+    from unittest.mock import MagicMock
+
+    cli = import_module("claude_monitor.cli.main")
+    a, b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
+    now = datetime.now(timezone.utc)
+    external = usage(8, message_id="external")
+    external["message"]["model"] = "other-vendor"
+    write(a, usage(1, timestamp=now - timedelta(hours=150)), external)
+    write(
+        b,
+        usage(2, message_id="b"),
+        usage(16, timestamp=now - timedelta(hours=193), message_id="old"),
+    )
+    args = Namespace(
+        plan="custom", timezone="UTC", filter_models="anthropic", refresh_rate=10
+    )
+    for name in (
+        "setup_terminal",
+        "restore_terminal",
+        "enter_alternate_screen",
+        "print_themed",
+        "DisplayController",
+        "get_themed_console",
+    ):
+        monkeypatch.setattr(cli, name, MagicMock())
+    monkeypatch.setattr(cli, "discover_claude_data_paths", lambda _: [tmp_path])
+    monkeypatch.setattr(cli.signal, "pause", lambda: None, raising=False)
+
+    totals = []
+
+    def p90(plan, blocks):
+        totals.append(sum(block["totalTokens"] for block in blocks))
+        return 123
+
+    def start(orchestrator):
+        if changed:
+            write(b, usage(4, message_id="new"), mode="a")
+        totals.append(orchestrator.data_manager.get_data()["total_tokens"])
+
+    monkeypatch.setattr(cli, "get_token_limit", p90)
+    monkeypatch.setattr(cli.MonitoringOrchestrator, "start", start)
+    monkeypatch.setattr(
+        cli.MonitoringOrchestrator, "wait_for_initial_data", lambda *a, **k: True
+    )
+    cli._run_monitoring(args)
+    assert totals == [3, 7 if changed else 3]
+    assert set(reads[:2]) == {a, b}
+    assert reads[2:] == ([b] if changed else [])
