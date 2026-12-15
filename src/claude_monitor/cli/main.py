@@ -25,7 +25,6 @@ from claude_monitor.core.plans import Plans, PlanType, get_token_limit
 from claude_monitor.core.settings import Settings
 from claude_monitor.data.aggregator import UsageAggregator
 from claude_monitor.data.analysis import analyze_usage
-from claude_monitor.data.file_cache import UsageFileCache
 from claude_monitor.data.reports import build_warehouse_report, format_report_csv
 from claude_monitor.data.warehouse import UsageWarehouse, default_warehouse_path
 from claude_monitor.error_handling import report_error
@@ -446,7 +445,7 @@ def _run_monitoring(args: argparse.Namespace) -> None:
             data_path=data_path_values,
         )
         token_limit: int = _get_initial_token_limit(
-            args, data_path, file_cache=orchestrator.data_manager.file_cache
+            args, data_path, monitor=orchestrator
         )
 
         display_controller = DisplayController()
@@ -596,7 +595,7 @@ def _get_initial_token_limit(
     args: argparse.Namespace,
     data_path: Union[str, Path, List[str]],
     *,
-    file_cache: Optional[UsageFileCache] = None,
+    monitor: Optional[MonitoringOrchestrator] = None,
 ) -> int:
     """Get initial token limit for the plan."""
     logger = logging.getLogger(__name__)
@@ -622,7 +621,7 @@ def _get_initial_token_limit(
                 hours_back=96 * 2,
                 quick_start=False,
                 use_cache=False,
-                file_cache=file_cache,
+                file_cache=monitor.data_manager.file_cache if monitor else None,
                 data_path=data_path,
                 filter_models=getattr(args, "filter_models", "all"),
             )
