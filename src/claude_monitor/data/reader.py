@@ -369,6 +369,14 @@ def _web_search_requests(usage: Dict[str, Any]) -> int:
     return count if type(count) is int and count > 0 else 0
 
 
+def _session_id(value: object) -> Optional[str]:
+    """Keep only bounded, printable identifiers suitable for UTF-8 output."""
+    if not isinstance(value, str) or len(value) > 4096:
+        return None
+    value = value.strip()
+    return value if value and value.isprintable() else None
+
+
 def _map_to_usage_entry(
     data: Dict[str, Any],
     mode: CostMode,
@@ -413,6 +421,7 @@ def _map_to_usage_entry(
         message = data.get("message", {})
         message_id = data.get("message_id") or message.get("id") or ""
         request_id = data.get("request_id") or data.get("requestId") or "unknown"
+        sidechain = data.get("isSidechain")
 
         return UsageEntry(
             timestamp=timestamp,
@@ -427,6 +436,8 @@ def _map_to_usage_entry(
             request_id=request_id,
             project=_extract_project(data),
             source=source or {"kind": SOURCE_KIND_CLAUDE_JSONL, "account": None},
+            session_id=_session_id(data.get("sessionId")),
+            is_subagent=sidechain if isinstance(sidechain, bool) else None,
         )
 
     except (KeyError, ValueError, TypeError, AttributeError) as e:

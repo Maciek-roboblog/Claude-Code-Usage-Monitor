@@ -1,12 +1,16 @@
 """Tests for the opt-in persistent usage warehouse."""
 
+import json
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Dict, Optional
 from unittest.mock import patch
 
 import pytest
 
 from claude_monitor.core.models import UsageEntry
+from claude_monitor.data.reader import load_usage_entries
 from claude_monitor.data.warehouse import (
     WAREHOUSE_SCHEMA_VERSION,
     UsageWarehouse,
@@ -75,6 +79,70 @@ def test_warehouse_roundtrips_versioned_records_atomically(tmp_path: Path) -> No
     assert record["cache_read_tokens"] == 5
     assert record["cost_usd"] == 0.25
     assert not list(path.parent.glob("*.tmp"))
+
+
+@pytest.mark.parametrize(
+    ("metadata", "session_id", "is_subagent"),
+    [
+        ({"sessionId": "session-1", "isSidechain": False}, "session-1", False),
+        ({"sessionId": "session-2", "isSidechain": True}, "session-2", True),
+        ({}, None, None),
+        ({"sessionId": None, "isSidechain": None}, None, None),
+        ({"sessionId": "   ", "isSidechain": True}, None, True),
+        ({"sessionId": "session-3", "isSidechain": "false"}, "session-3", None),
+        ({"sessionId": 123, "isSidechain": 0}, None, None),
+        ({"sessionId": {}, "isSidechain": 1}, None, None),
+        pytest.param({"sessionId": "\ud800"}, None, None, id="invalid-unicode"),
+        pytest.param({"sessionId": "x" * 4097}, None, None, id="oversized-id"),
+    ],
+)
+def test_jsonl_session_metadata_reaches_warehouse(
+    tmp_path: Path,
+    metadata: Dict[str, object],
+    session_id: Optional[str],
+    is_subagent: Optional[bool],
+) -> None:
+    timestamp = datetime(2024, 1, 2, tzinfo=timezone.utc)
+    row = {
+        "timestamp": timestamp.isoformat(),
+        **metadata,
+        "requestId": "req-1",
+        "message": {"id": "msg-1", "usage": {"input_tokens": 10}},
+    }
+    (tmp_path / "events.jsonl").write_text(json.dumps(row), encoding="utf-8")
+    entries, _ = load_usage_entries(tmp_path)
+
+    store = UsageWarehouse(tmp_path / "usage.json")
+    store.upsert_entries(entries, now=timestamp)
+
+    (record,) = store.load()["records"]
+    assert record["session_id"] == session_id
+    assert record["is_subagent"] is is_subagent
+
+
+def test_reimport_enriches_legacy_rows_without_erasing_known_metadata(
+    tmp_path: Path,
+) -> None:
+    store = UsageWarehouse(tmp_path / "usage.json")
+    now = datetime(2024, 1, 2, tzinfo=timezone.utc)
+    old = _entry(now, message_id="old", request_id="req-old")
+    current = _entry(now.replace(hour=1), message_id="msg", request_id="req")
+    store.upsert_entries([old, current], now=now)
+    legacy = store.load()
+    for row in legacy["records"]:
+        del row["session_id"], row["is_subagent"]
+    store.path.write_text(json.dumps(legacy), encoding="utf-8")
+
+    enriched = replace(current, session_id="session-1", is_subagent=False)
+    store.upsert_entries([enriched], now=now)
+    store.upsert_entries([current], now=now)
+
+    archived, updated = store.load()["records"]
+    assert archived == legacy["records"][0]
+    assert updated["key"] == legacy["records"][1]["key"]
+    assert updated["session_id"] == "session-1"
+    assert updated["is_subagent"] is False
+    assert store.query_daily()[0]["entries_count"] == 2
 
 
 def test_warehouse_retention_prunes_old_records(tmp_path: Path) -> None:

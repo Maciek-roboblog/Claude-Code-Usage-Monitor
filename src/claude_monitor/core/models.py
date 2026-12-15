@@ -38,6 +38,8 @@ class UsageEntry:
     source: Dict[str, Any] = field(default_factory=default_source)
     # True when cost_usd was computed with a guessed rate (model id has no known price)
     cost_estimated: bool = False
+    session_id: Optional[str] = field(default=None, repr=False)
+    is_subagent: Optional[bool] = None
 
 
 @dataclass

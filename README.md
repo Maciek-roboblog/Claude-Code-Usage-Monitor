@@ -319,6 +319,8 @@ claude-monitor --statusline
 
 The warehouse is opt-in and local-only. It stores versioned records by source, account, project, model, and day so history can outlive Claude's 30-day cleanup.
 
+Usage records and `--view entries` exports include `session_id` from Claude Code's `sessionId` and `is_subagent` from `isSidechain`. A value of `false` identifies the main session. Missing or invalid values appear as `null` in JSON and empty cells in CSV. Older records may lack these fields. Reimporting matching events fills them in without duplicating usage.
+
 ```bash
 # Start persisting usage locally
 claude-monitor --warehouse
