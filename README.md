@@ -395,6 +395,15 @@ claude-monitor --theme dark  # light, dark, classic, auto
 claude-monitor --clear
 ```
 
+Each live refresh checks the JSONL files again. The monitor reuses parsed usage
+rows for unchanged files and reapplies the current time window and deduplication
+rules. Restored files are checked even if their modification time is old. Files
+with limit messages are read again to preserve the original notices.
+
+This cache belongs to one monitor instance and keeps up to 16,384 files and
+100,000 rows for at most five minutes. It stores no conversation text or files
+on disk. The first scan still reads all logs.
+
 #### Timezone Configuration
 
 The default timezone is **auto-detected from your system**. Override with any valid timezone:

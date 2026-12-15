@@ -22,6 +22,7 @@ def test_data_manager_passes_warehouse_options_to_analysis(mock_analyze: Mock) -
     assert manager.get_data(force_refresh=True) == {"blocks": []}
 
     mock_analyze.assert_called_once_with(
+        file_cache=manager._file_cache,
         hours_back=24,
         quick_start=False,
         use_cache=False,

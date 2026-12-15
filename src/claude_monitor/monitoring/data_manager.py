@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 from claude_monitor.data.analysis import analyze_usage
+from claude_monitor.data.file_cache import UsageFileCache
 from claude_monitor.error_handling import report_error
 
 logger = logging.getLogger(__name__)
@@ -38,6 +39,7 @@ class DataManager:
         self.cache_ttl: int = cache_ttl
         self._cache: Optional[Dict[str, Any]] = None
         self._cache_timestamp: Optional[float] = None
+        self._file_cache = UsageFileCache()
 
         self.hours_back: int = hours_back
         self.data_path: Optional[Union[str, Path, List[str]]] = data_path
@@ -52,7 +54,7 @@ class DataManager:
         """Get monitoring data with caching and error handling.
 
         Args:
-            force_refresh: Force refresh ignoring cache
+            force_refresh: Bypass the result cache and rescan file metadata
 
         Returns:
             Usage data dictionary or None if fetch fails
@@ -77,6 +79,7 @@ class DataManager:
                     write_warehouse=self.write_warehouse,
                     warehouse_file=self.warehouse_file,
                     warehouse_retention_days=self.warehouse_retention_days,
+                    file_cache=self._file_cache,
                 )
 
                 if data is not None:
@@ -130,6 +133,7 @@ class DataManager:
         """Invalidate the cache."""
         self._cache = None
         self._cache_timestamp = None
+        self._file_cache.retain(())
         logger.debug("Cache invalidated")
 
     def _is_cache_valid(self) -> bool:

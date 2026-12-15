@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Sequence, Union
 from claude_monitor.core.calculations import BurnRateCalculator
 from claude_monitor.core.models import CostMode, SessionBlock, UsageEntry
 from claude_monitor.data.analyzer import SessionAnalyzer
+from claude_monitor.data.file_cache import UsageFileCache
 from claude_monitor.data.reader import load_usage_entries
 from claude_monitor.data.warehouse import UsageWarehouse, default_warehouse_path
 
@@ -26,6 +27,7 @@ def analyze_usage(
     write_warehouse: bool = False,
     warehouse_file: Optional[Union[str, Path]] = None,
     warehouse_retention_days: int = 365,
+    file_cache: Optional[UsageFileCache] = None,
 ) -> Dict[str, Any]:
     """
     Main entry point to generate response_final.json.
@@ -41,6 +43,7 @@ def analyze_usage(
         use_cache: Use cached data when available
         quick_start: Use minimal data for quick startup (last 24h only)
         data_path: Optional path to Claude data directory
+        file_cache: Reuse stable files within one live monitor.
 
     Returns:
         Dictionary with analyzed blocks
@@ -57,13 +60,24 @@ def analyze_usage(
         logger.info(f"Quick start mode: loading last {hours_back} hours")
 
     start_time = datetime.now()
-    entries, raw_entries = load_usage_entries(
-        data_path=data_path,
-        hours_back=hours_back,
-        mode=CostMode.AUTO,
-        include_raw=True,
-        filter_models=filter_models,
-    )
+    limit_detections: List[Dict[str, Any]] = []
+    if file_cache is None:
+        entries, raw_entries = load_usage_entries(
+            data_path=data_path,
+            hours_back=hours_back,
+            mode=CostMode.AUTO,
+            include_raw=True,
+            filter_models=filter_models,
+        )
+    else:
+        entries, raw_entries = load_usage_entries(
+            data_path=data_path,
+            hours_back=hours_back,
+            mode=CostMode.AUTO,
+            filter_models=filter_models,
+            file_cache=file_cache,
+            limit_events=limit_detections,
+        )
     load_time = (datetime.now() - start_time).total_seconds()
     logger.info(f"Data loaded in {load_time:.3f}s")
 
@@ -76,11 +90,9 @@ def analyze_usage(
     calculator = BurnRateCalculator()
     _process_burn_rates(blocks, calculator)
 
-    limits_detected = 0
     if raw_entries:
         limit_detections = analyzer.detect_limits(raw_entries)
-        limits_detected = len(limit_detections)
-
+    if limit_detections:
         for block in blocks:
             in_block = [
                 limit_info
@@ -105,7 +117,7 @@ def analyze_usage(
             warehouse_path, retention_days=warehouse_retention_days
         )
         warehouse.upsert_entries(entries)
-        if raw_entries and limit_detections:
+        if limit_detections:
             warehouse.upsert_limit_events(limit_detections)
 
     metadata: Dict[str, Any] = {
@@ -113,7 +125,7 @@ def analyze_usage(
         "hours_analyzed": hours_back or "all",
         "entries_processed": len(entries),
         "blocks_created": len(blocks),
-        "limits_detected": limits_detected,
+        "limits_detected": len(limit_detections),
         "load_time_seconds": load_time,
         "transform_time_seconds": transform_time,
         "cache_used": use_cache,

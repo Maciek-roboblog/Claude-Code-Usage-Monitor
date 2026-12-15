@@ -18,6 +18,8 @@ from claude_monitor.core.data_processors import (
 )
 from claude_monitor.core.models import CostMode, UsageEntry, is_anthropic_model
 from claude_monitor.core.pricing import PricingCalculator
+from claude_monitor.data.analyzer import SessionAnalyzer
+from claude_monitor.data.file_cache import FileRows, UsageFileCache, signature
 from claude_monitor.error_handling import report_file_error
 from claude_monitor.utils.time_utils import TimezoneHandler
 
@@ -62,6 +64,9 @@ def load_usage_entries(
     mode: CostMode = CostMode.AUTO,
     include_raw: bool = False,
     filter_models: str = "all",
+    *,
+    file_cache: Optional[UsageFileCache] = None,
+    limit_events: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[List[UsageEntry], Optional[List[Dict[str, Any]]]]:
     """Load and convert JSONL files to UsageEntry objects.
 
@@ -75,6 +80,9 @@ def load_usage_entries(
             (e.g. routed via Claude Code Router) so they do not count toward the
             Claude limit/cost; ``"all"`` (default) keeps everything. Raw entries
             are never filtered (limit detection is model-agnostic).
+        file_cache: Optional per-monitor cache. Full raw reads always bypass it.
+        limit_events: Append detected limit events here, including events for
+            models excluded from the usage totals.
 
     Returns:
         Tuple of (usage_entries, raw_data) where raw_data is None unless include_raw=True
@@ -94,6 +102,10 @@ def load_usage_entries(
         )
 
     jsonl_files = [file_path for file_path, _source in files_by_source]
+    if include_raw:
+        file_cache = None
+    if file_cache is not None:
+        file_cache.retain(jsonl_files)
     if not jsonl_files:
         logger.warning("No JSONL files found in %s", data_paths)
         return [], None
@@ -102,20 +114,48 @@ def load_usage_entries(
     raw_entries: Optional[List[Dict[str, Any]]] = [] if include_raw else None
     processed_hashes: Set[str] = set()
 
+    # Limit detection needs message text. Process it transiently per file and
+    # never cache files containing limit events, even when no events were requested.
+    detect_limits = file_cache is not None or limit_events is not None
+    analyzer = SessionAnalyzer() if detect_limits else None
     for file_path, source in files_by_source:
+        file_signature = signature(file_path) if file_cache is not None else None
+        if file_cache is not None:
+            cached = file_cache.replay(
+                file_path, file_signature, mode, cutoff_time, processed_hashes, source
+            )
+            if cached is not None:
+                all_entries.extend(cached)
+                continue
+        capture = (
+            FileRows(file_cache.max_rows)
+            if file_cache is not None and file_signature is not None
+            else None
+        )
         entries, raw_data = _process_single_file(
             file_path,
             mode,
             cutoff_time,
             processed_hashes,
-            include_raw,
+            include_raw or detect_limits,
             timezone_handler,
             pricing_calculator,
             source,
+            capture=capture,
         )
+        if raw_data is not None and analyzer is not None:
+            events = analyzer.detect_limits(raw_data)
+            if limit_events is not None:
+                limit_events.extend(events)
+            if not events and file_cache is not None and capture is not None:
+                if capture.rows is not None:
+                    file_cache.remember(
+                        file_path, file_signature, mode, cutoff_time, capture.rows
+                    )
         all_entries.extend(entries)
-        if include_raw and raw_data:
+        if raw_entries is not None and raw_data:
             raw_entries.extend(raw_data)
+        del raw_data
 
     if filter_models == "anthropic":
         before = len(all_entries)
@@ -179,6 +219,8 @@ def _process_single_file(
     timezone_handler: TimezoneHandler,
     pricing_calculator: PricingCalculator,
     source: Optional[Dict[str, Any]] = None,
+    *,
+    capture: Optional[FileRows] = None,
 ) -> Tuple[List[UsageEntry], Optional[List[Dict[str, Any]]]]:
     """Process a single JSONL file."""
     entries: List[UsageEntry] = []
@@ -202,6 +244,10 @@ def _process_single_file(
                     if not _should_process_entry(
                         data, cutoff_time, processed_hashes, timezone_handler
                     ):
+                        if capture is not None:
+                            key = _create_unique_hash(data)
+                            if key and key in processed_hashes:
+                                capture.add(key, None)
                         entries_filtered += 1
                         continue
 
@@ -212,8 +258,15 @@ def _process_single_file(
                         entries_mapped += 1
                         entries.append(entry)
                         _update_processed_hashes(data, processed_hashes)
+                        if capture is not None:
+                            # The reader exempts falsey timestamps (e.g. epoch
+                            # zero) from the cutoff. Keep this rare case uncached.
+                            if not data.get("timestamp"):
+                                capture.rows = None
+                            else:
+                                capture.add(_create_unique_hash(data), entry)
 
-                    if include_raw:
+                    if raw_data is not None:
                         raw_entry = dict(data)
                         if source is not None:
                             raw_entry["source"] = source
