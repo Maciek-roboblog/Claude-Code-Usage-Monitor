@@ -44,6 +44,15 @@ class WSLDetector:
             if line.replace("\x00", "").strip()
         ]
 
+    @staticmethod
+    def _is_dir(path: Path) -> bool:
+        """Probe a WSL share; an access error means "no WSL here", not a crash."""
+        try:
+            return path.is_dir()
+        except OSError as e:
+            logger.debug("Cannot probe WSL path %s: %s", path, e)
+            return False
+
     def _detect_data_paths(self) -> List[str]:
         if platform.system() != "Windows":
             return []
@@ -63,7 +72,7 @@ class WSLDetector:
         for distro in distros:
             for prefix in (r"\\wsl$", r"\\wsl.localhost"):
                 home_root = Path(prefix) / distro / "home"
-                if not home_root.exists():
+                if not self._is_dir(home_root):
                     continue
                 try:
                     users = list(home_root.iterdir())
@@ -72,7 +81,7 @@ class WSLDetector:
                     continue
                 for user_home in users:
                     candidate = user_home / ".claude" / "projects"
-                    if not candidate.is_dir():
+                    if not self._is_dir(candidate):
                         continue
                     value = str(candidate)
                     if value in seen:
