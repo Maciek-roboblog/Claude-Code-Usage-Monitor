@@ -362,6 +362,13 @@ def _extract_project(data: Dict[str, Any]) -> str:
     return "unknown"
 
 
+def _web_search_requests(usage: Dict[str, Any]) -> int:
+    """Web search tool calls from ``usage.server_tool_use``; 0 if absent or invalid."""
+    tool_use = usage.get("server_tool_use")
+    count = tool_use.get("web_search_requests") if isinstance(tool_use, dict) else 0
+    return count if type(count) is int and count > 0 else 0
+
+
 def _map_to_usage_entry(
     data: Dict[str, Any],
     mode: CostMode,
@@ -397,6 +404,7 @@ def _map_to_usage_entry(
             "cache_creation_1h_tokens": token_data.get("cache_creation_1h_tokens", 0),
             "speed": usage_extra.get("speed"),
             "inference_geo": usage_extra.get("inference_geo"),
+            "web_search_requests": _web_search_requests(usage_extra),
             FIELD_COST_USD: data.get("cost") or data.get(FIELD_COST_USD),
         }
         cost_usd = pricing_calculator.calculate_cost_for_entry(entry_data, mode)

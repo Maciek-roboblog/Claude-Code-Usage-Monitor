@@ -236,6 +236,11 @@ class PricingCalculator:
     # Surcharge for US-only inference (inference_geo == "us").
     US_GEO_MULTIPLIER = 1.1
 
+    # Web search tool: $10 per 1,000 searches, flat (no model, fast-mode or geo
+    # multiplier). Batch discounts are not applied: Claude Code does not use the
+    # Batch API.
+    WEB_SEARCH_USD_PER_REQUEST = 10.0 / 1000
+
     def __init__(
         self, custom_pricing: Optional[Dict[str, Dict[str, float]]] = None
     ) -> None:
@@ -290,6 +295,7 @@ class PricingCalculator:
         cache_creation_1h_tokens: int = 0,
         speed: Optional[str] = None,
         inference_geo: Optional[str] = None,
+        web_search_requests: int = 0,
     ) -> float:
         """Calculate cost with flexible API supporting both signatures.
 
@@ -304,6 +310,8 @@ class PricingCalculator:
                 the 1-hour TTL (priced at the 1h rate; the rest at the 5m rate)
             speed: "fast" for fast mode (models in FAST_MODE_PRICING only)
             inference_geo: "us" applies the US-inference multiplier
+            web_search_requests: Web search tool calls, billed per request on top
+                of the token cost
 
         Returns:
             Total cost in USD
@@ -330,7 +338,7 @@ class PricingCalculator:
         cache_key = (
             f"{model}:{input_tokens}:{output_tokens}:"
             f"{cache_creation_tokens}:{cache_read_tokens}:"
-            f"{cache_creation_1h_tokens}:{is_fast}:{is_us}"
+            f"{cache_creation_1h_tokens}:{is_fast}:{is_us}:{web_search_requests}"
         )
 
         # Check cache
@@ -378,6 +386,7 @@ class PricingCalculator:
             cost *= self.FAST_MODE_PRICING.get(normalized, 1.0)
         if is_us:
             cost *= self.US_GEO_MULTIPLIER
+        cost += max(0, web_search_requests) * self.WEB_SEARCH_USD_PER_REQUEST
 
         # Round to 6 decimal places
         cost = round(cost, 6)
@@ -504,4 +513,5 @@ class PricingCalculator:
             cache_creation_1h_tokens=entry_data.get("cache_creation_1h_tokens", 0) or 0,
             speed=entry_data.get("speed"),
             inference_geo=entry_data.get("inference_geo"),
+            web_search_requests=entry_data.get("web_search_requests") or 0,
         )
