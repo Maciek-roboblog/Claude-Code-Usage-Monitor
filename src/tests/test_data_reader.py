@@ -192,9 +192,9 @@ class TestLoadUsageEntries:
 
             load_usage_entries()
 
-            call_args = mock_find.call_args[0]
-            path_str = str(call_args[0])
-            assert ".claude/projects" in path_str
+            mock_find.assert_called_once_with(
+                Path.home() / ".claude" / "projects", None
+            )
 
     def test_load_usage_entries_skips_files_modified_before_the_window(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -383,9 +383,7 @@ class TestLoadAllRawEntries:
 
             load_all_raw_entries()
 
-            call_args = mock_find.call_args[0]
-            path_str = str(call_args[0])
-            assert ".claude/projects" in path_str
+            mock_find.assert_called_once_with(Path.home() / ".claude" / "projects")
 
 
 class TestFindJsonlFiles:

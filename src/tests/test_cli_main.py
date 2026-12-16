@@ -4,7 +4,7 @@ import argparse
 import os
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List
 from unittest.mock import Mock, patch
 
 from claude_monitor.cli.main import main
@@ -48,61 +48,67 @@ class TestMain:
             assert result == 1
 
     @patch("claude_monitor.core.settings.Settings.load_with_last_used")
-    def test_successful_main_execution(self, mock_load_settings: Mock) -> None:
-        """Test successful main execution by mocking core components."""
-        mock_args = Mock()
-        mock_args.theme = None
-        mock_args.plan = "pro"
-        mock_args.timezone = "UTC"
-        mock_args.refresh_per_second = 1.0
-        mock_args.refresh_rate = 10
+    def test_successful_main_execution(
+        self, mock_load_settings: Mock, assert_monitor_waited: Callable[[], None]
+    ) -> None:
+        """Live monitoring should stop cleanly when the user interrupts the wait."""
+        import importlib
 
-        mock_settings = Mock()
-        mock_settings.log_file = None
-        mock_settings.log_level = "INFO"
-        mock_settings.timezone = "UTC"
-        mock_settings.once = False  # live path, not one-shot (#126)
-        mock_settings.to_namespace.return_value = mock_args
-
-        mock_load_settings.return_value = mock_settings
-
-        # Get the actual module to avoid Python version compatibility issues with mock.patch
-        import sys
-
-        actual_module = sys.modules["claude_monitor.cli.main"]
-
-        # Manually replace the function - this works across all Python versions
-        original_discover = actual_module.discover_claude_data_paths
-        actual_module.discover_claude_data_paths = Mock(
-            return_value=[Path("/test/path")]
+        cli_main = importlib.import_module("claude_monitor.cli.main")
+        mock_load_settings.return_value = cli_main.Settings(
+            plan="pro", timezone="UTC", _cli_parse_args=[]
         )
 
-        try:
-            with (
-                patch("claude_monitor.terminal.manager.setup_terminal"),
-                patch("claude_monitor.terminal.themes.get_themed_console"),
-                patch("claude_monitor.ui.display_controller.DisplayController"),
-                patch(
-                    "claude_monitor.monitoring.orchestrator.MonitoringOrchestrator"
-                ) as mock_orchestrator,
-                patch("signal.pause", side_effect=KeyboardInterrupt()),
-                patch("time.sleep", side_effect=KeyboardInterrupt()),
-                patch("sys.exit"),
-            ):  # Don't actually exit
-                # Configure mocks to not interfere with the KeyboardInterrupt
-                mock_orchestrator.return_value.wait_for_initial_data.return_value = True
-                mock_orchestrator.return_value.start.return_value = None
-                mock_orchestrator.return_value.stop.return_value = None
+        with (
+            patch.object(cli_main, "setup_environment"),
+            patch.object(cli_main, "ensure_directories"),
+            patch.object(cli_main, "setup_logging"),
+            patch.object(
+                cli_main,
+                "discover_claude_data_paths",
+                return_value=[Path("/test/path")],
+            ),
+            patch.object(cli_main, "get_themed_console"),
+            patch.object(cli_main, "setup_terminal", return_value=None),
+            patch.object(cli_main, "enter_alternate_screen"),
+            patch.object(cli_main, "restore_terminal"),
+            patch.object(cli_main, "DisplayController"),
+            patch.object(cli_main, "MonitoringOrchestrator") as mock_orchestrator,
+            patch.object(cli_main, "handle_cleanup_and_exit") as cleanup,
+        ):
+            mock_orchestrator.return_value.wait_for_initial_data.return_value = True
+            result = main(["--plan", "pro"])
 
-                result = main(["--plan", "pro"])
-                assert result == 0
-        finally:
-            # Restore the original function
-            actual_module.discover_claude_data_paths = original_discover
+        assert result == 0
+        assert_monitor_waited()
+        mock_orchestrator.return_value.stop.assert_called_once_with()
+        cleanup.assert_called_once_with(None)
 
 
 class TestFunctions:
     """Test module functions."""
+
+    def test_table_view_stops_on_interrupt(
+        self, assert_monitor_waited: Callable[[], None]
+    ) -> None:
+        """The table view should handle Ctrl+C with either wait strategy."""
+        import importlib
+
+        cli_main = importlib.import_module("claude_monitor.cli.main")
+        args = cli_main.Settings(
+            plan="pro", view="daily", timezone="UTC", _cli_parse_args=[]
+        ).to_namespace()
+        with (
+            patch.object(cli_main, "UsageAggregator") as aggregator,
+            patch.object(cli_main, "TableViewsController") as controller,
+            patch.object(cli_main, "print_themed") as output,
+        ):
+            aggregator.return_value.aggregate.return_value = [{"date": "2026-01-01"}]
+            cli_main._run_table_view(args, Path("/test/path"), args.view, Mock())
+
+        controller.return_value.display_aggregated_view.assert_called_once()
+        assert_monitor_waited()
+        output.assert_called_with("\nExiting...", style="info")
 
     def test_get_standard_claude_paths(self) -> None:
         """Test getting standard Claude paths."""

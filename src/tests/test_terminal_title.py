@@ -4,7 +4,7 @@ import argparse
 import importlib
 import sys
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
@@ -188,7 +188,9 @@ def test_once_does_not_set_terminal_title_by_default() -> None:
     mock_title.assert_not_called()
 
 
-def test_live_monitoring_sets_terminal_title_from_snapshot() -> None:
+def test_live_monitoring_sets_terminal_title_from_snapshot(
+    assert_monitor_waited: Callable[[], None],
+) -> None:
     args = argparse.Namespace(
         view="realtime",
         theme="dark",
@@ -243,10 +245,12 @@ def test_live_monitoring_sets_terminal_title_from_snapshot() -> None:
         patch.object(cli_main, "MonitoringOrchestrator", LiveOrchestrator),
         patch.object(cli_main, "read_official_limits", return_value=None),
         patch.object(cli_main, "set_terminal_title") as mock_title,
-        patch.object(cli_main.signal, "pause", side_effect=KeyboardInterrupt),
         patch.object(cli_main, "handle_cleanup_and_exit", side_effect=SystemExit(0)),
     ):
-        with pytest.raises(SystemExit):
+        with pytest.raises(SystemExit) as exc_info:
             cli_main._run_monitoring(args)
+
+    assert exc_info.value.code == 0
+    assert_monitor_waited()
 
     mock_title.assert_called_once_with("63% pro")

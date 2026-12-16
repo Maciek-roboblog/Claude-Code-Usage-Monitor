@@ -3,7 +3,7 @@
 import argparse
 import importlib
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
@@ -74,7 +74,9 @@ def _args() -> argparse.Namespace:
     )
 
 
-def test_live_rich_tui_receives_official_snapshot_without_machine_consumers() -> None:
+def test_live_rich_tui_receives_official_snapshot_without_machine_consumers(
+    assert_monitor_waited: Callable[[], None],
+) -> None:
     """Normal interactive TUI must not skip the official-aware snapshot."""
 
     class LiveOrchestrator:
@@ -116,11 +118,13 @@ def test_live_rich_tui_receives_official_snapshot_without_machine_consumers() ->
         patch.object(cli_main, "DisplayController", return_value=display_controller),
         patch.object(cli_main, "MonitoringOrchestrator", LiveOrchestrator),
         patch.object(cli_main, "read_official_limits", return_value=_official_limits()),
-        patch.object(cli_main.signal, "pause", side_effect=KeyboardInterrupt),
         patch.object(cli_main, "handle_cleanup_and_exit", side_effect=SystemExit(0)),
     ):
-        with pytest.raises(SystemExit):
+        with pytest.raises(SystemExit) as exc_info:
             cli_main._run_monitoring(_args())
+
+    assert exc_info.value.code == 0
+    assert_monitor_waited()
 
     snapshot = display_controller.create_data_display.call_args.kwargs["snapshot"]
     five = snapshot["limits"]["five_hour"]

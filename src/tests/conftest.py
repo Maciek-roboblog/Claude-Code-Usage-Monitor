@@ -1,12 +1,38 @@
 """Shared pytest fixtures for Claude Monitor tests."""
 
+import importlib
+import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Set
+from types import SimpleNamespace
+from typing import Any, Callable, Dict, List, Set
 from unittest.mock import Mock
 
 import pytest
 
 from claude_monitor.core.models import CostMode, UsageEntry
+
+
+@pytest.fixture(params=["signal.pause", "time.sleep"])
+def assert_monitor_waited(
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> Callable[[], None]:
+    """Interrupt the CLI at its first wait, with and without POSIX signals."""
+    cli_main = importlib.import_module("claude_monitor.cli.main")
+    pause = Mock(side_effect=KeyboardInterrupt)
+    sleep = Mock(side_effect=KeyboardInterrupt)
+    has_pause = request.param == "signal.pause"
+    signals = SimpleNamespace(pause=pause) if has_pause else SimpleNamespace()
+    monkeypatch.setattr(cli_main, "signal", signals)
+    monkeypatch.setattr(cli_main, "time", SimpleNamespace(time=time.time, sleep=sleep))
+
+    def assert_waited() -> None:
+        if has_pause:
+            pause.assert_called_once_with()
+            sleep.assert_not_called()
+        else:
+            sleep.assert_called_once_with(1)
+
+    return assert_waited
 
 
 @pytest.fixture
