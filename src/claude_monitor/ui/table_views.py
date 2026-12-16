@@ -128,7 +128,8 @@ class TableViewsController:
                 ),
                 self._format_token_count(data["cache_read_tokens"], abbreviate_tokens),
                 self._format_token_count(total_tokens, abbreviate_tokens),
-                format_currency(data["total_cost"]),
+                ("~" if data.get("cost_estimated") else "")
+                + format_currency(data["total_cost"]),
             ]
             if sparklines:
                 row.append(render_sparkline(totals[: index + 1]))
@@ -178,7 +179,11 @@ class TableViewsController:
                 self._format_token_count(totals["total_tokens"], abbreviate_tokens),
                 style=self.accent_style,
             ),
-            Text(format_currency(totals["total_cost"]), style=self.success_style),
+            Text(
+                ("~" if totals.get("cost_estimated") else "")
+                + format_currency(totals["total_cost"]),
+                style=self.success_style,
+            ),
         ]
         if sparklines:
             row.append("")
@@ -389,6 +394,14 @@ class TableViewsController:
 
         return panel
 
+    @staticmethod
+    def _estimate_note(models: List[str]) -> Text:
+        return Text(
+            "~ estimated cost: no known price for "
+            + ", ".join(models)
+            + "; billed at a guessed family rate"
+        )
+
     def create_aggregate_table(
         self,
         aggregate_data: Union[List[Dict[str, Any]], List[Dict[str, Any]]],
@@ -482,7 +495,11 @@ class TableViewsController:
             ),
             "total_cost": sum(d["total_cost"] for d in data),
             "entries_count": sum(d.get("entries_count", 0) for d in data),
+            "cost_estimated": any(d.get("cost_estimated") for d in data),
         }
+        estimated_models = sorted(
+            {m for d in data for m in d.get("estimated_models", [])}
+        )
 
         # Determine period for summary
         if view_mode == "daily":
@@ -509,9 +526,13 @@ class TableViewsController:
             console.print(summary_panel)
             console.print()
             console.print(table)
+            if estimated_models:
+                console.print(self._estimate_note(estimated_models))
         else:
             from rich import print as rprint
 
             rprint(summary_panel)
             rprint()
             rprint(table)
+            if estimated_models:
+                rprint(self._estimate_note(estimated_models))

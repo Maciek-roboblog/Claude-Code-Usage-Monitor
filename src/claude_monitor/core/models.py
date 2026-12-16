@@ -36,6 +36,8 @@ class UsageEntry:
     request_id: str = ""
     project: str = "unknown"
     source: Dict[str, Any] = field(default_factory=default_source)
+    # True when cost_usd was computed with a guessed rate (model id has no known price)
+    cost_estimated: bool = False
 
 
 @dataclass
@@ -144,6 +146,28 @@ def _normalize_gen5_plus(model_lower: str) -> Optional[str]:
     return f"claude-{family}-{major}" + (f"-{minor}" if minor else "")
 
 
+# Generation 4 ids keep their -YYYYMMDD date (legacy Opus 4/4.1 rates are keyed by
+# it); provider prefixes (``us.anthropic.``), ``@date``, ``-vN:0``, ``[1m]`` and
+# ``-fast`` are stripped so every spelling lands on one key.
+_GEN4_RE = re.compile(
+    r"(?:^|[^a-z0-9])(?:claude-)?(opus|sonnet|haiku)-4(?:-(\d{1,2})(?!\d))?"
+    r"(?:[-@](\d{8}))?(?=$|-fast|\[|:|-v\d)"
+)
+
+
+def _normalize_gen4(model_lower: str) -> Optional[str]:
+    """Return ``claude-<family>-4[-minor][-date]`` for generation 4 ids, else None."""
+    match = _GEN4_RE.search(model_lower)
+    if not match:
+        return None
+    family, minor, date = match.groups()
+    return (
+        f"claude-{family}-4"
+        + (f"-{minor}" if minor else "")
+        + (f"-{date}" if date else "")
+    )
+
+
 def normalize_model_name(model: str) -> str:
     """Normalize model name for consistent usage across the application.
 
@@ -170,6 +194,10 @@ def normalize_model_name(model: str) -> str:
     gen5_plus = _normalize_gen5_plus(model_lower)
     if gen5_plus:
         return gen5_plus
+
+    gen4 = _normalize_gen4(model_lower)
+    if gen4:
+        return gen4
 
     if (
         "claude-opus-4-" in model_lower

@@ -7,11 +7,17 @@ with caching.
 """
 
 import logging
+import re
 from typing import Any, Dict, Optional
 
 from claude_monitor.core.models import CostMode, TokenCounts, normalize_model_name
 
 logger = logging.getLogger(__name__)
+
+# Generation 3/4 ids without an exact row (e.g. dated Sonnet 4.5, Haiku 4.5) are
+# documented at their family rate, so that fallback is not a guess.
+_SNAPSHOT_DATE_RE = re.compile(r"-\d{8}$")
+_FAMILY_RATE_RE = re.compile(r"^claude-(opus|sonnet|haiku)-4(-\d{1,2})?(-\d{8})?$")
 
 
 class PricingCalculator:
@@ -83,6 +89,12 @@ class PricingCalculator:
             "cache_read": 1.5,
         },
         "claude-opus-4-1-20250805": {
+            "input": 15.0,
+            "output": 75.0,
+            "cache_creation": 18.75,
+            "cache_read": 1.5,
+        },
+        "claude-opus-4": {
             "input": 15.0,
             "output": 75.0,
             "cache_creation": 18.75,
@@ -231,6 +243,11 @@ class PricingCalculator:
     # Surcharge for US-only inference (inference_geo == "us").
     US_GEO_MULTIPLIER = 1.1
 
+    # Web search tool: $10 per 1,000 searches, flat (no model, fast-mode or geo
+    # multiplier). Batch discounts are not applied: Claude Code does not use the
+    # Batch API.
+    WEB_SEARCH_USD_PER_REQUEST = 10.0 / 1000
+
     def __init__(
         self, custom_pricing: Optional[Dict[str, Dict[str, float]]] = None
     ) -> None:
@@ -256,6 +273,31 @@ class PricingCalculator:
             "claude-fable-5": self.FALLBACK_PRICING["fable"],
         }
         self._cost_cache: Dict[str, float] = {}
+        self._warned_models: set = set()
+
+    def _price_key(self, model: str) -> str:
+        """Normalized model id, minus a snapshot date when only the undated row exists."""
+        normalized = normalize_model_name(model)
+        if normalized not in self.pricing:
+            undated = _SNAPSHOT_DATE_RE.sub("", normalized)
+            if undated in self.pricing:
+                return undated
+        return normalized
+
+    def is_estimated(self, model: str) -> bool:
+        """Whether ``model`` is priced with a guessed family rate (no known price).
+
+        Exact table rows, documented generation 4 family rates, the synthetic
+        marker and non-Claude ids (priced $0, nothing is guessed) are not estimates.
+        """
+        if not model or model == "<synthetic>":
+            return False
+        if self._get_pricing_for_model(model) is self.UNKNOWN_PRICING:
+            return False
+        normalized = self._price_key(model)
+        if normalized in self.pricing or model in self.pricing:
+            return False
+        return not _FAMILY_RATE_RE.match(normalized)
 
     def calculate_cost(
         self,
@@ -269,6 +311,7 @@ class PricingCalculator:
         cache_creation_1h_tokens: int = 0,
         speed: Optional[str] = None,
         inference_geo: Optional[str] = None,
+        web_search_requests: int = 0,
     ) -> float:
         """Calculate cost with flexible API supporting both signatures.
 
@@ -283,6 +326,8 @@ class PricingCalculator:
                 the 1-hour TTL (priced at the 1h rate; the rest at the 5m rate)
             speed: "fast" for fast mode (models in FAST_MODE_PRICING only)
             inference_geo: "us" applies the US-inference multiplier
+            web_search_requests: Web search tool calls, billed per request on top
+                of the token cost
 
         Returns:
             Total cost in USD
@@ -309,7 +354,7 @@ class PricingCalculator:
         cache_key = (
             f"{model}:{input_tokens}:{output_tokens}:"
             f"{cache_creation_tokens}:{cache_read_tokens}:"
-            f"{cache_creation_1h_tokens}:{is_fast}:{is_us}"
+            f"{cache_creation_1h_tokens}:{is_fast}:{is_us}:{web_search_requests}"
         )
 
         # Check cache
@@ -319,6 +364,12 @@ class PricingCalculator:
         # Get pricing for model
         pricing = self._get_pricing_for_model(model, strict=strict)
         normalized = normalize_model_name(model)
+        if model not in self._warned_models and self.is_estimated(model):
+            self._warned_models.add(model)
+            logger.warning(
+                f"No known price for model '{model}'; its cost is an estimate "
+                "billed at a guessed family rate"
+            )
 
         # Per-request tier (e.g. Haiku 5.5 above 100k prompt tokens)
         tier = (
@@ -351,6 +402,7 @@ class PricingCalculator:
             cost *= self.FAST_MODE_PRICING.get(normalized, 1.0)
         if is_us:
             cost *= self.US_GEO_MULTIPLIER
+        cost += max(0, web_search_requests) * self.WEB_SEARCH_USD_PER_REQUEST
 
         # Round to 6 decimal places
         cost = round(cost, 6)
@@ -375,7 +427,7 @@ class PricingCalculator:
             KeyError: If strict=True and model is unknown
         """
         # Try normalized model name first
-        normalized = normalize_model_name(model)
+        normalized = self._price_key(model)
 
         # Check configured pricing
         if normalized in self.pricing:
@@ -415,6 +467,22 @@ class PricingCalculator:
         # Not a recognizable Anthropic model: don't fabricate a Claude rate.
         return self.UNKNOWN_PRICING
 
+    @staticmethod
+    def _recorded_cost(entry_data: Dict[str, Any], mode: CostMode) -> Optional[float]:
+        """Cost stored in the data, used only in cached mode."""
+        if mode.value == "cached":
+            cost_value = entry_data.get("costUSD") or entry_data.get("cost_usd")
+            if cost_value is not None:
+                return float(cost_value)
+        return None
+
+    def is_cost_estimated(self, entry_data: Dict[str, Any], mode: CostMode) -> bool:
+        """Whether ``calculate_cost_for_entry`` would price this entry with a guess."""
+        if self._recorded_cost(entry_data, mode) is not None:
+            return False
+        model = entry_data.get("model") or entry_data.get("Model")
+        return bool(model) and self.is_estimated(model)
+
     def calculate_cost_for_entry(
         self, entry_data: Dict[str, Any], mode: CostMode
     ) -> float:
@@ -427,11 +495,9 @@ class PricingCalculator:
         Returns:
             Cost in USD
         """
-        # If cost is present and mode is cached, use it
-        if mode.value == "cached":
-            cost_value = entry_data.get("costUSD") or entry_data.get("cost_usd")
-            if cost_value is not None:
-                return float(cost_value)
+        recorded = self._recorded_cost(entry_data, mode)
+        if recorded is not None:
+            return recorded
 
         # Otherwise calculate from tokens
         model = entry_data.get("model") or entry_data.get("Model")
@@ -463,4 +529,5 @@ class PricingCalculator:
             cache_creation_1h_tokens=entry_data.get("cache_creation_1h_tokens", 0) or 0,
             speed=entry_data.get("speed"),
             inference_geo=entry_data.get("inference_geo"),
+            web_search_requests=entry_data.get("web_search_requests") or 0,
         )

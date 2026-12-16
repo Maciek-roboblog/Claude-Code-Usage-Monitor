@@ -60,6 +60,7 @@ from claude_monitor.utils.wsl import WSLDetector
 DataUpdateCallback = Callable[[Dict[str, Any]], None]
 SessionChangeCallback = Callable[[str, str, Optional[Dict[str, Any]]], None]
 WAREHOUSE_REPORT_VIEWS = {"entries", "sessions", "burn-rate"}
+TABLE_VIEWS = {"daily", "monthly"}
 
 
 def get_standard_claude_paths() -> List[str]:
@@ -361,6 +362,13 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if settings.view in WAREHOUSE_REPORT_VIEWS:
             return _run_warehouse_report(args)
+
+        # Table views are one-shot with --once, and with --output (a machine
+        # format makes no sense behind a Ctrl+C wait); never a session snapshot.
+        if settings.view in TABLE_VIEWS and (
+            settings.once or settings.output != "rich"
+        ):
+            return _run_table_once(args)
 
         if settings.once:
             return _run_once(args)
@@ -713,16 +721,29 @@ def _run_table_view(
     data_path: Union[Path, List[str]],
     view_mode: str,
     console: Console,
-) -> None:
-    """Run table view mode (daily/monthly)."""
+    once: bool = False,
+) -> int:
+    """Run table view mode (daily/monthly).
+
+    Interactive by default (waits for Ctrl+C). With ``once`` it prints the table
+    (or JSON rows for ``--output json``) and returns an exit code: 0 ok, 30 no
+    data or error.
+    """
     logger = logging.getLogger(__name__)
+    json_out = once and getattr(args, "output", "rich") == "json"
+
+    def warn(text: str) -> None:
+        # Keep stdout a clean JSON document; warnings go to stderr then.
+        if json_out:
+            print(text, file=sys.stderr)
+        else:
+            print_themed(text, style="warning")
 
     try:
         if getattr(args, "write_state", False):
-            print_themed(
+            warn(
                 "--write-state applies to realtime and --once only; "
-                "the table view does not write a state file",
-                style="warning",
+                "the table view does not write a state file"
             )
 
         # Create aggregator with appropriate mode
@@ -747,15 +768,27 @@ def _run_table_view(
         aggregated_data = aggregator.aggregate()
 
         if aggregator.warehouse_error:
-            print_themed(
+            warn(
                 "Warning: usage warehouse was not updated: "
-                f"{aggregator.warehouse_error}",
-                style="warning",
+                f"{aggregator.warehouse_error}"
             )
 
         if not aggregated_data:
-            print_themed(f"No usage data found for {view_mode} view", style="warning")
-            return
+            warn(f"No usage data found for {view_mode} view")
+            return 30 if once else 0
+
+        if json_out:
+            print(
+                format_json(
+                    {
+                        "view": view_mode,
+                        "timezone": args.timezone,
+                        "rows": aggregated_data,
+                        "totals": aggregator.calculate_totals(aggregated_data),
+                    }
+                )
+            )
+            return 0
 
         # Display the table
         controller.display_aggregated_view(
@@ -769,6 +802,9 @@ def _run_table_view(
             sparklines=getattr(args, "sparklines", False),
         )
 
+        if once:
+            return 0
+
         # Wait for user to press Ctrl+C
         print_themed("\nPress Ctrl+C to exit", style="info")
         try:
@@ -781,10 +817,40 @@ def _run_table_view(
                     time.sleep(1)
         except KeyboardInterrupt:
             print_themed("\nExiting...", style="info")
+        return 0
 
     except Exception as e:
         logger.error(f"Error in table view: {e}", exc_info=True)
         print_themed(f"Error displaying {view_mode} view: {e}", style="error")
+        return 30
+
+
+def _run_table_once(args: argparse.Namespace) -> int:
+    """One-shot daily/monthly table: print it (rich) or its rows (json) and exit."""
+    output = getattr(args, "output", "rich")
+    if output not in {"rich", "json"}:
+        print(
+            f"Table views support --output rich or --output json, not '{output}'.",
+            file=sys.stderr,
+        )
+        return 30
+
+    configured_paths = getattr(args, "data_paths", [])
+    data_paths = discover_claude_data_paths(configured_paths)
+    if not data_paths:
+        print(
+            _no_data_diagnostic(_candidate_claude_paths(configured_paths)),
+            file=sys.stderr,
+        )
+        return 30
+
+    data_path_values = [str(path) for path in data_paths]
+    args.data_paths = data_path_values
+    args.data_path = data_path_values[0]
+    console = get_themed_console(
+        force_theme=args.theme.lower() if getattr(args, "theme", None) else None
+    )
+    return _run_table_view(args, data_path_values, args.view, console, once=True)
 
 
 if __name__ == "__main__":
