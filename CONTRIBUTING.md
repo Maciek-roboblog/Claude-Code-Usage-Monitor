@@ -94,9 +94,11 @@ session_start_time = datetime.now()
 curr_tok_cnt = 1500
 sess_st_tm = datetime.now()
 
+
 # Good: Descriptive function names
 def calculate_burn_rate(tokens_used, time_elapsed):
     return tokens_used / time_elapsed
+
 
 # Good: Clear comments for complex logic
 def predict_token_depletion(current_usage, burn_rate):
@@ -122,11 +124,13 @@ def predict_token_depletion(current_usage, burn_rate):
 import pytest
 from claude_monitor.core import TokenMonitor
 
+
 def test_token_calculation():
     """Test token usage calculation."""
     monitor = TokenMonitor()
     result = monitor.calculate_usage(1000, 500)
     assert result == 50.0  # 50% usage
+
 
 def test_burn_rate_calculation():
     """Test burn rate calculation with edge cases."""
