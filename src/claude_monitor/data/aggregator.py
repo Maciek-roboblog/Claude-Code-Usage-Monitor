@@ -28,9 +28,11 @@ class AggregatedStats:
     cache_read_tokens: int = 0
     cost: float = 0.0
     count: int = 0
+    cost_estimated: bool = False
 
     def add_entry(self, entry: UsageEntry) -> None:
         """Add an entry's statistics to this aggregate."""
+        self.cost_estimated = self.cost_estimated or entry.cost_estimated
         self.input_tokens += entry.input_tokens
         self.output_tokens += entry.output_tokens
         self.cache_creation_tokens += entry.cache_creation_tokens
@@ -87,6 +89,10 @@ class AggregatedPeriod:
                 model: stats.to_dict() for model, stats in self.model_breakdowns.items()
             },
             "entries_count": self.stats.count,
+            "cost_estimated": self.stats.cost_estimated,
+            "estimated_models": sorted(
+                m for m, st in self.model_breakdowns.items() if st.cost_estimated
+            ),
         }
         return result
 

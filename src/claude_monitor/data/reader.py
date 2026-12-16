@@ -400,6 +400,7 @@ def _map_to_usage_entry(
             FIELD_COST_USD: data.get("cost") or data.get(FIELD_COST_USD),
         }
         cost_usd = pricing_calculator.calculate_cost_for_entry(entry_data, mode)
+        cost_estimated = pricing_calculator.is_cost_estimated(entry_data, mode) is True
 
         message = data.get("message", {})
         message_id = data.get("message_id") or message.get("id") or ""
@@ -412,6 +413,7 @@ def _map_to_usage_entry(
             cache_creation_tokens=token_data.get("cache_creation_tokens", 0),
             cache_read_tokens=token_data.get("cache_read_tokens", 0),
             cost_usd=cost_usd,
+            cost_estimated=cost_estimated,
             model=model,
             message_id=message_id,
             request_id=request_id,
