@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [4.0.2] - 2026-12-16
+
+### Bug Fixes
+- **No startup crash on Windows when WSL shares are inaccessible**: the WSL data-path discovery added in 4.0.0 probed `\\wsl$` and `\\wsl.localhost` shares and exited with `PermissionError: [WinError 5] Access is denied` or `OSError: [WinError 64]` when a share was listed but not accessible, or when WSL is not installed. An unreachable share is now skipped and the monitor starts with the remaining data paths. (#231)
+
 ## [4.0.1] - 2026-12-16
 
 ### Bug Fixes
@@ -269,6 +274,7 @@
 - Proper Ctrl+C handling with cursor restoration
 - Terminal settings restoration on exit
 
+[4.0.2]: https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor/releases/tag/v4.0.2
 [4.0.1]: https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor/releases/tag/v4.0.1
 [4.0.0]: https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor/releases/tag/v4.0.0
 [3.0.0]: https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor/releases/tag/v3.0.0

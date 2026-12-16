@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "claude-monitor"
-version = "4.0.1"
+version = "4.0.2"
 description = "Privacy-first Claude Code usage monitor with official limits, state exports, forecasting, and local history"
 readme = "README.md"
 license = { text = "MIT" }
