@@ -74,6 +74,13 @@ class UsageWarehouse:
 
         for entry in entries:
             record = self._entry_to_record(entry)
+            # Session metadata enriches the existing key. A partial reimport
+            # must not erase a known session or an explicit false flag.
+            previous = records_by_key.get(record["key"])
+            if previous is not None:
+                for field in ("session_id", "is_subagent"):
+                    if record[field] is None:
+                        record[field] = previous.get(field)
             records_by_key[record["key"]] = record
 
         records = self._prune_records(records_by_key.values(), now=now)
@@ -204,6 +211,8 @@ class UsageWarehouse:
             "model": entry.model or "unknown",
             "message_id": entry.message_id,
             "request_id": entry.request_id,
+            "session_id": entry.session_id,
+            "is_subagent": entry.is_subagent,
             "source": {
                 "kind": source.get("kind", "unknown"),
                 "account": source.get("account"),

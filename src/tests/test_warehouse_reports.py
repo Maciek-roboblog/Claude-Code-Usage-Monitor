@@ -110,6 +110,31 @@ def test_entries_report_exports_valid_json_shape_and_csv(tmp_path: Path) -> None
     assert rows[0]["source_account"] == "profile-a"
 
 
+def test_entries_export_distinguishes_main_session_from_unknown(tmp_path: Path) -> None:
+    store = UsageWarehouse(tmp_path / "usage.json")
+    now = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    legacy = _entry(now, message_id="old", total_tokens=10)
+    store.upsert_entries([legacy], now=now)
+    doc = store.load()
+    del doc["records"][0]["session_id"], doc["records"][0]["is_subagent"]
+    store.path.write_text(json.dumps(doc), encoding="utf-8")
+    current = _entry(now.replace(hour=1), message_id="new", total_tokens=20)
+    current.session_id = "session-1"
+    current.is_subagent = False
+    store.upsert_entries([current], now=now)
+
+    report = build_warehouse_report(store, "entries", now=now)
+    old, new = report["entries"]
+    assert old["session_id"] is None
+    assert old["is_subagent"] is None
+    assert new["session_id"] == "session-1"
+    assert new["is_subagent"] is False
+    old_csv, new_csv = csv.DictReader(io.StringIO(format_report_csv(report)))
+    assert old_csv["session_id"] == old_csv["is_subagent"] == ""
+    assert new_csv["session_id"] == "session-1"
+    assert new_csv["is_subagent"] == "False"
+
+
 def test_sessions_report_has_percentiles_limit_count_and_estimated_recommendation(
     tmp_path: Path,
 ) -> None:

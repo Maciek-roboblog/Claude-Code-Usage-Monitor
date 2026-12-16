@@ -82,6 +82,8 @@ def format_report_csv(report: Dict[str, Any]) -> str:
                 "cost_usd",
                 "message_id",
                 "request_id",
+                "session_id",
+                "is_subagent",
             ],
         )
     if view == "sessions":
@@ -167,6 +169,8 @@ def _entry_row(record: Dict[str, Any]) -> Dict[str, Any]:
         "cost_usd": float(record.get("cost_usd", 0.0)),
         "message_id": record.get("message_id", ""),
         "request_id": record.get("request_id", ""),
+        "session_id": record.get("session_id"),
+        "is_subagent": record.get("is_subagent"),
     }
 
 
