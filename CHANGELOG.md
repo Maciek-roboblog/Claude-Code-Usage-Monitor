@@ -2,18 +2,25 @@
 
 ## [Unreleased]
 
-### Bug Fixes
-- **Web search is billed**: `usage.server_tool_use.web_search_requests` is now added to the cost at $10 per 1,000 searches (flat, independent of model, fast mode and geo). Batch API discounts are intentionally not applied; Claude Code does not use the Batch API.
-- **Guessed prices are marked as estimates**: a Claude model id with no known price (for example `claude-mythos-preview`, a future `claude-opus-6`) is still billed at its family rate, but the entry is now flagged `cost_estimated`, a warning naming the model is logged once, and the daily/monthly tables show `~` before the cost with a footer naming the model. The JSON rows carry `cost_estimated` and `estimated_models`. Documented generation 3/4 family rates (e.g. dated Sonnet 4.5) are not flagged. The realtime view does not show the marker.
-- **Opus 4 / 4.1 priced at the legacy $15/$75 rate in every id spelling**: Bedrock/Vertex ids (`us.anthropic.claude-opus-4-1-20250805-v1:0`, `claude-opus-4-1@20250805`) and `[1m]` variants kept their raw text as the pricing key, missed the legacy row and were billed at the current Opus rate ($5/$25). Generation 4 ids are now normalized to one key (`claude-<family>-4[-minor][-date]`), like 5.x ids. A snapshot date without its own row (for example a future `claude-opus-4-1-<date>`) falls back to the undated Opus 4 / 4.1 row instead of the family rate.
-- **`--view daily|monthly` has a one-shot mode**: `--once` prints the table and exits instead of returning a session snapshot, and `--output json` prints `{view, timezone, rows, totals}` and exits instead of being ignored. `--output csv|text` with a table view is an explicit error (exit 30); warnings go to stderr in JSON mode. Without `--once`/`--output` the table still waits for Ctrl+C.
-- **Daily and monthly views follow `--timezone`**: days and months were split at UTC midnight unless `--reset-hour` was also set, while the table title named the local timezone. Periods are now calendar days/months in the display timezone; `--reset-hour` still shifts the day boundary on top of it.
-- **Claude 5.x models priced correctly**: generation 5+ ids (`claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2`, …) were normalized to Claude 3 keys, so Opus 5.5 was billed at the legacy Opus 3 rate ($15/$75, cache read $1.50 instead of $4/$20 and $0.20). Normalization now keeps 5+ ids (any future major too), and exact rates are added for Opus 5/5.5, Sonnet 5/5.5, Haiku 5.5, Fable/Mythos 5/5.1/5.2 and Sonnet 4.6, including their model-specific cache-read multipliers.
-- **Haiku 5.5 long-prompt tier**: requests whose prompt (input + cache write + cache read) exceeds 100,000 tokens use the higher Haiku 5.5 rates, per request.
-- **1-hour cache writes**: `usage.cache_creation.ephemeral_1h_input_tokens` is now priced at the 1-hour write rate (2× input) instead of the 5-minute rate (1.25× input).
-- **Fast mode and US inference**: entries with `speed: "fast"` use fast-mode rates (2× for Opus 5/5.5 and Fable/Mythos 5.2); `inference_geo: "us"` applies the 1.1× multiplier.
+## [4.0.1] - 2026-12-16
 
-## [4.0.0] - Unreleased
+### Bug Fixes
+- **Web search is billed**: `usage.server_tool_use.web_search_requests` is now added to the cost at $10 per 1,000 searches (flat, independent of model, fast mode and geo). Batch API discounts are intentionally not applied; Claude Code does not use the Batch API. (#252)
+- **Guessed prices are marked as estimates**: a Claude model id with no known price (for example `claude-mythos-preview`, a future `claude-opus-6`) is still billed at its family rate, but the entry is now flagged `cost_estimated`, a warning naming the model is logged once, and the daily/monthly tables show `~` before the cost with a footer naming the model. The JSON rows carry `cost_estimated` and `estimated_models`. Documented generation 3/4 family rates (e.g. dated Sonnet 4.5) are not flagged. The realtime view does not show the marker. (#252)
+- **Opus 4 / 4.1 priced at the legacy $15/$75 rate in every id spelling**: Bedrock/Vertex ids (`us.anthropic.claude-opus-4-1-20250805-v1:0`, `claude-opus-4-1@20250805`) and `[1m]` variants kept their raw text as the pricing key, missed the legacy row and were billed at the current Opus rate ($5/$25). Generation 4 ids are now normalized to one key (`claude-<family>-4[-minor][-date]`), like 5.x ids. A snapshot date without its own row (for example a future `claude-opus-4-1-<date>`) falls back to the undated Opus 4 / 4.1 row instead of the family rate. (#252)
+- **`--view daily|monthly` has a one-shot mode**: `--once` prints the table and exits instead of returning a session snapshot, and `--output json` prints `{view, timezone, rows, totals}` and exits instead of being ignored. `--output csv|text` with a table view is an explicit error (exit 30); warnings go to stderr in JSON mode. Without `--once`/`--output` the table still waits for Ctrl+C. (#252)
+- **Daily and monthly views follow `--timezone`**: days and months were split at UTC midnight unless `--reset-hour` was also set, while the table title named the local timezone. Periods are now calendar days/months in the display timezone; `--reset-hour` still shifts the day boundary on top of it. (#252)
+- **Claude 5.x models priced correctly**: generation 5+ ids (`claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2`, …) were normalized to Claude 3 keys, so Opus 5.5 was billed at the legacy Opus 3 rate ($15/$75, cache read $1.50 instead of $4/$20 and $0.20). Normalization now keeps 5+ ids (any future major too), and exact rates are added for Opus 5/5.5, Sonnet 5/5.5, Haiku 5.5, Fable/Mythos 5/5.1/5.2 and Sonnet 4.6, including their model-specific cache-read multipliers. (#247)
+- **Haiku 5.5 long-prompt tier**: requests whose prompt (input + cache write + cache read) exceeds 100,000 tokens use the higher Haiku 5.5 rates, per request. (#247)
+- **1-hour cache writes**: `usage.cache_creation.ephemeral_1h_input_tokens` is now priced at the 1-hour write rate (2× input) instead of the 5-minute rate (1.25× input). (#247)
+- **Fast mode and US inference**: entries with `speed: "fast"` use fast-mode rates (2× for Opus 5/5.5 and Fable/Mythos 5.2); `inference_geo: "us"` applies the 1.1× multiplier. (#247)
+- **Streaming messages keep their final usage**: a message written as several JSONL records under one `(message.id, requestId)` key kept the first, partial record and dropped the finished token counts. This undercounted subagent transcripts in particular. The complete record is now kept. (#237)
+- **Faster refresh on large histories**: JSONL files last modified before the usage window are skipped when loading usage entries instead of being read line by line on every refresh. Full-history reads are unchanged. (#248, #244)
+- **Fable shown in the model usage bar**: usage from the Fable family is labeled as Fable instead of falling into "Other". (#230)
+- **Warehouse retention no longer wipes long-horizon stores**: a retention window longer than the representable calendar (e.g. `--warehouse-retention-days 3650`) overflowed the cutoff date math and pruned every record on each write, silently emptying the warehouse; the overflow is now detected and all records are kept instead. (#242)
+- **`--warehouse` now persists from daily/monthly views**: `--view daily|monthly --warehouse` was silently ignored because the table views never touched the warehouse; they now upsert every loaded entry (plus detected limit events) best-effort, warning instead of failing on write errors. This is also the way to backfill full local history, since the live monitor only persists the last 8 days (`hours_back=192`). (#242)
+
+## [4.0.0] - 2026-06-27
 
 ### Bug Fixes
 - **Model distribution shows all families**: `ModelUsageBar` now renders every model family — Sonnet, Opus, Haiku, and an "Other" bucket for anything else — instead of only Sonnet/Opus. Haiku and other models no longer vanish from the usage bar or skew the displayed percentages. (#124, #164)
@@ -31,8 +38,6 @@
 - **Official limits hardened against stale and malformed captures**: a statusline capture older than the freshness window no longer drives the displayed reset, status, or `confidence: official` label (it falls back to the local estimate, flagged `stale`); an official percentage drives the exit code even with no local session; and non-finite values (`NaN`/`Infinity`) in a capture are rejected instead of crashing the reader or emitting invalid JSON. (#119, #108)
 - **Rich TUI now uses official-aware limit overlays**: the interactive live view and rich `--once` output now route token usage through the same snapshot used by compact/state/export surfaces, so fresh statusline limits can drive the displayed five-hour percentage with an explicit `official` label instead of showing a conflicting local-estimate bar.
 - **Time-to-reset alignment and Windows glyph fallback**: progress rows now pad by terminal display width using `wcwidth`, so clock emoji no longer shift the "Time to Reset" bar. Startup forces UTF-8 output where possible and enables an ASCII fallback for non-UTF-8 Windows streams. (#144, #160)
-- **Warehouse retention no longer wipes long-horizon stores**: a retention window longer than the representable calendar (e.g. `--warehouse-retention-days 3650`) overflowed the cutoff date math and pruned every record on each write, silently emptying the warehouse; the overflow is now detected and all records are kept instead.
-- **`--warehouse` now persists from daily/monthly views**: `--view daily|monthly --warehouse` was silently ignored because the table views never touched the warehouse; they now upsert every loaded entry (plus detected limit events) best-effort, warning instead of failing on write errors. This is also the way to backfill full local history, since the live monitor only persists the last 8 days (`hours_back=192`).
 
 ### Features
 - **`--hide-model-distribution`**: new flag to hide the model distribution bar in the live view. (#161)
@@ -264,6 +269,7 @@
 - Proper Ctrl+C handling with cursor restoration
 - Terminal settings restoration on exit
 
+[4.0.1]: https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor/releases/tag/v4.0.1
 [4.0.0]: https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor/releases/tag/v4.0.0
 [3.0.0]: https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor/releases/tag/v3.0.0
 [2.0.0]: https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor/releases/tag/v2.0.0
