@@ -20,6 +20,13 @@ LEGACY_OPUS_IDS = [
     "claude-opus-4@20250514",
     "claude-opus-4-20250514[1m]",
     "claude-opus-4-0",
+    "claude-opus-4",
+    # a snapshot date we have no row for still means Opus 4 / 4.1
+    "claude-opus-4-1-20991231",
+    "claude-opus-4-1@20991231",
+    "claude-opus-4-0-20991231",
+    "claude-opus-4-20991231",
+    "us.anthropic.claude-opus-4-1-20991231-v1:0",
 ]
 
 

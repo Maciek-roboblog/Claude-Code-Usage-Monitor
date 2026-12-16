@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 # Generation 3/4 ids without an exact row (e.g. dated Sonnet 4.5, Haiku 4.5) are
 # documented at their family rate, so that fallback is not a guess.
+_SNAPSHOT_DATE_RE = re.compile(r"-\d{8}$")
 _FAMILY_RATE_RE = re.compile(r"^claude-(opus|sonnet|haiku)-4(-\d{1,2})?(-\d{8})?$")
 
 
@@ -88,6 +89,12 @@ class PricingCalculator:
             "cache_read": 1.5,
         },
         "claude-opus-4-1-20250805": {
+            "input": 15.0,
+            "output": 75.0,
+            "cache_creation": 18.75,
+            "cache_read": 1.5,
+        },
+        "claude-opus-4": {
             "input": 15.0,
             "output": 75.0,
             "cache_creation": 18.75,
@@ -268,6 +275,15 @@ class PricingCalculator:
         self._cost_cache: Dict[str, float] = {}
         self._warned_models: set = set()
 
+    def _price_key(self, model: str) -> str:
+        """Normalized model id, minus a snapshot date when only the undated row exists."""
+        normalized = normalize_model_name(model)
+        if normalized not in self.pricing:
+            undated = _SNAPSHOT_DATE_RE.sub("", normalized)
+            if undated in self.pricing:
+                return undated
+        return normalized
+
     def is_estimated(self, model: str) -> bool:
         """Whether ``model`` is priced with a guessed family rate (no known price).
 
@@ -278,7 +294,7 @@ class PricingCalculator:
             return False
         if self._get_pricing_for_model(model) is self.UNKNOWN_PRICING:
             return False
-        normalized = normalize_model_name(model)
+        normalized = self._price_key(model)
         if normalized in self.pricing or model in self.pricing:
             return False
         return not _FAMILY_RATE_RE.match(normalized)
@@ -411,7 +427,7 @@ class PricingCalculator:
             KeyError: If strict=True and model is unknown
         """
         # Try normalized model name first
-        normalized = normalize_model_name(model)
+        normalized = self._price_key(model)
 
         # Check configured pricing
         if normalized in self.pricing:
