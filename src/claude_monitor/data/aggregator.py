@@ -108,11 +108,12 @@ class UsageAggregator:
         Args:
             data_path: Path to the data directory
             aggregation_mode: Mode of aggregation ('daily' or 'monthly')
-            timezone: Timezone string for date formatting
+            timezone: Timezone that day and month boundaries are computed in
             reset_hour: Hour-of-day (0-23) the usage day rolls over at. When set,
                 a day runs ``reset_hour`` -> ``reset_hour`` instead of midnight to
                 midnight, so e.g. 02:00 with ``reset_hour=4`` counts toward the
                 previous day. Only affects daily aggregation, not the 5h window.
+                Applied on top of ``timezone``.
             warehouse: Optional warehouse that receives the loaded entries
                 (and detected limit events) on aggregate(), best-effort.
         """
@@ -124,6 +125,16 @@ class UsageAggregator:
         self.warehouse = warehouse
         self.warehouse_error: Optional[str] = None
         self.timezone_handler = TimezoneHandler()
+
+    def _to_display_timezone(self, timestamp: datetime) -> datetime:
+        """Convert ``timestamp`` to the display timezone (``--timezone``).
+
+        Days and months are calendar periods in the user's timezone, not in UTC.
+        ``None``/empty/``auto``/``local`` keep the timestamp as it is.
+        """
+        if self.timezone in (None, "", "auto", "local"):
+            return timestamp
+        return self.timezone_handler.convert_to_timezone(timestamp, self.timezone)
 
     def _aggregate_by_period(
         self,
@@ -191,19 +202,7 @@ class UsageAggregator:
         shift = timedelta(hours=self.reset_hour or 0)
 
         def _day_key(timestamp: datetime) -> str:
-            ts = timestamp
-            # reset_hour is a local-time concept: bucket against the display
-            # timezone, not the raw UTC timestamp, so the rollover lands at the
-            # intended local hour. Only when reset_hour is set, to avoid changing
-            # the default UTC daily bucketing.
-            if self.reset_hour is not None and self.timezone not in (None, "", "auto"):
-                try:
-                    ts = self.timezone_handler.convert_to_timezone(
-                        timestamp, self.timezone
-                    )
-                except Exception:
-                    ts = timestamp
-            return (ts - shift).strftime("%Y-%m-%d")
+            return (self._to_display_timezone(timestamp) - shift).strftime("%Y-%m-%d")
 
         return self._aggregate_by_period(
             entries,
@@ -231,7 +230,7 @@ class UsageAggregator:
         """
         return self._aggregate_by_period(
             entries,
-            lambda timestamp: timestamp.strftime("%Y-%m"),
+            lambda timestamp: self._to_display_timezone(timestamp).strftime("%Y-%m"),
             "month",
             start_date,
             end_date,

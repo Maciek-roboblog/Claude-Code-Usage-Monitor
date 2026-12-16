@@ -672,6 +672,60 @@ class TestResetHourBucketing:
         assert [row["date"] for row in result] == ["2024-01-02"]
 
 
+class TestLocalTimezoneBucketing:
+    """Days and months follow --timezone even without --reset-hour."""
+
+    def _entry(self, ts: datetime) -> UsageEntry:
+        return UsageEntry(
+            timestamp=ts,
+            input_tokens=10,
+            output_tokens=5,
+            cost_usd=1.0,
+            model="claude-3-haiku",
+            message_id=ts.isoformat(),
+            request_id="r",
+        )
+
+    def test_daily_buckets_in_timezone_without_reset_hour(self) -> None:
+        aggregator = UsageAggregator(data_path="/x", timezone="Europe/Warsaw")
+        # 23:30 UTC on Nov 24 is 00:30 on Nov 25 in Warsaw (CET, UTC+1).
+        result = aggregator.aggregate_daily(
+            [
+                self._entry(datetime(2026, 11, 24, 22, 30, tzinfo=timezone.utc)),
+                self._entry(datetime(2026, 11, 24, 23, 30, tzinfo=timezone.utc)),
+            ]
+        )
+        assert [(r["date"], r["entries_count"]) for r in result] == [
+            ("2026-11-24", 1),
+            ("2026-11-25", 1),
+        ]
+
+    def test_daily_utc_timezone_unchanged(self) -> None:
+        aggregator = UsageAggregator(data_path="/x", timezone="UTC")
+        result = aggregator.aggregate_daily(
+            [self._entry(datetime(2026, 11, 24, 23, 30, tzinfo=timezone.utc))]
+        )
+        assert [r["date"] for r in result] == ["2026-11-24"]
+
+    def test_monthly_buckets_in_timezone(self) -> None:
+        aggregator = UsageAggregator(data_path="/x", timezone="Europe/Warsaw")
+        # 23:30 UTC on Nov 30 is already December in Warsaw.
+        result = aggregator.aggregate_monthly(
+            [self._entry(datetime(2026, 11, 30, 23, 30, tzinfo=timezone.utc))]
+        )
+        assert [r["month"] for r in result] == ["2026-12"]
+
+    def test_reset_hour_still_applies_on_top_of_timezone(self) -> None:
+        aggregator = UsageAggregator(
+            data_path="/x", timezone="Europe/Warsaw", reset_hour=4
+        )
+        # 02:30 UTC == 03:30 Warsaw, before the 04:00 rollover -> previous day.
+        result = aggregator.aggregate_daily(
+            [self._entry(datetime(2026, 11, 25, 2, 30, tzinfo=timezone.utc))]
+        )
+        assert [r["date"] for r in result] == ["2026-11-24"]
+
+
 class TestAggregatorWarehouse:
     """aggregate() persists loaded entries when a warehouse is configured."""
 
