@@ -192,7 +192,8 @@ class Settings(BaseSettings):
 
     once: bool = Field(
         default=False,
-        description="Measure usage once, print a snapshot, and exit (no live loop)",
+        description="Measure usage once, print a snapshot, and exit (no live loop); "
+        "with --view daily|monthly, print that table and exit",
     )
 
     statusline: bool = Field(
@@ -214,7 +215,8 @@ class Settings(BaseSettings):
 
     output: Literal["rich", "json", "text", "csv"] = Field(
         default="rich",
-        description="One-shot/report output format (rich, json, text, csv)",
+        description="One-shot/report output format (rich, json, text, csv); "
+        "--view daily|monthly supports rich and json (json implies one-shot)",
     )
 
     write_state: bool = Field(

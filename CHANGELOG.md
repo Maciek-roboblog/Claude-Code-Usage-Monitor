@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Bug Fixes
+- **`--view daily|monthly` has a one-shot mode**: `--once` prints the table and exits instead of returning a session snapshot, and `--output json` prints `{view, timezone, rows, totals}` and exits instead of being ignored. `--output csv|text` with a table view is an explicit error (exit 30); warnings go to stderr in JSON mode. Without `--once`/`--output` the table still waits for Ctrl+C.
 - **Daily and monthly views follow `--timezone`**: days and months were split at UTC midnight unless `--reset-hour` was also set, while the table title named the local timezone. Periods are now calendar days/months in the display timezone; `--reset-hour` still shifts the day boundary on top of it.
 - **Claude 5.x models priced correctly**: generation 5+ ids (`claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2`, …) were normalized to Claude 3 keys, so Opus 5.5 was billed at the legacy Opus 3 rate ($15/$75, cache read $1.50 instead of $4/$20 and $0.20). Normalization now keeps 5+ ids (any future major too), and exact rates are added for Opus 5/5.5, Sonnet 5/5.5, Haiku 5.5, Fable/Mythos 5/5.1/5.2 and Sonnet 4.6, including their model-specific cache-read multipliers.
 - **Haiku 5.5 long-prompt tier**: requests whose prompt (input + cache write + cache read) exceeds 100,000 tokens use the higher Haiku 5.5 rates, per request.

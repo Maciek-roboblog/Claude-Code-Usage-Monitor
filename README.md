@@ -185,8 +185,8 @@ claude-monitor --help
 | --plan | string | custom | Plan type: pro, max5, max20, team, or custom |
 | --custom-limit-tokens | int | None | Token limit for custom plan (must be > 0) |
 | --view | string | realtime | View type: realtime, daily, monthly, session, entries, sessions, or burn-rate |
-| --output | string | rich | Output format: rich, json, text, or csv |
-| --once | flag | False | Measure once, print a snapshot, and exit |
+| --output | string | rich | Output format: rich, json, text, or csv (`--view daily\|monthly`: rich or json; `json` prints the table rows and totals and exits) |
+| --once | flag | False | Measure once, print a snapshot, and exit (with `--view daily\|monthly`: print the table and exit) |
 | --compact | flag | False | Single-line compact output for status bars |
 | --write-state | flag | False | Write the snapshot to a state file for external tools |
 | --state-file | path | None | State file path for --write-state |
@@ -376,6 +376,10 @@ claude-monitor --view daily
 
 # Monthly token usage aggregated in table format
 claude-monitor --view monthly
+
+# One-shot: print the table (or its rows as JSON) and exit
+claude-monitor --view daily --once
+claude-monitor --view daily --output json
 
 ```
 
