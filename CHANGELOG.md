@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Bug Fixes
+- **Claude 5.x models priced correctly**: generation 5+ ids (`claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2`, …) were normalized to Claude 3 keys, so Opus 5.5 was billed at the legacy Opus 3 rate ($15/$75, cache read $1.50 instead of $4/$20 and $0.20). Normalization now keeps 5+ ids (any future major too), and exact rates are added for Opus 5/5.5, Sonnet 5/5.5, Haiku 5.5, Fable/Mythos 5/5.1/5.2 and Sonnet 4.6, including their model-specific cache-read multipliers.
+- **Haiku 5.5 long-prompt tier**: requests whose prompt (input + cache write + cache read) exceeds 100,000 tokens use the higher Haiku 5.5 rates, per request.
+- **1-hour cache writes**: `usage.cache_creation.ephemeral_1h_input_tokens` is now priced at the 1-hour write rate (2× input) instead of the 5-minute rate (1.25× input).
+- **Fast mode and US inference**: entries with `speed: "fast"` use fast-mode rates (2× for Opus 5/5.5 and Fable/Mythos 5.2); `inference_geo: "us"` applies the 1.1× multiplier.
+
 ## [4.0.0] - Unreleased
 
 ### Bug Fixes

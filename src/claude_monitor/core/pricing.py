@@ -6,9 +6,12 @@ based on token usage and model pricing. It supports all Claude model types
 with caching.
 """
 
+import logging
 from typing import Any, Dict, Optional
 
 from claude_monitor.core.models import CostMode, TokenCounts, normalize_model_name
+
+logger = logging.getLogger(__name__)
 
 
 class PricingCalculator:
@@ -112,6 +115,122 @@ class PricingCalculator:
         },
     }
 
+    # Generation 5+ exact rates (USD per 1M tokens). ``cache_creation`` is the
+    # 5-minute write rate, ``cache_creation_1h`` the 1-hour write rate.
+    GEN5_PRICING: Dict[str, Dict[str, float]] = {
+        "claude-fable-5-2": {
+            "input": 8.0,
+            "output": 40.0,
+            "cache_creation": 10.0,
+            "cache_creation_1h": 16.0,
+            "cache_read": 0.2,
+        },
+        "claude-mythos-5-2": {
+            "input": 8.0,
+            "output": 40.0,
+            "cache_creation": 10.0,
+            "cache_creation_1h": 16.0,
+            "cache_read": 0.2,
+        },
+        "claude-fable-5-1": {
+            "input": 10.0,
+            "output": 50.0,
+            "cache_creation": 12.5,
+            "cache_creation_1h": 20.0,
+            "cache_read": 0.25,
+        },
+        "claude-mythos-5-1": {
+            "input": 10.0,
+            "output": 50.0,
+            "cache_creation": 12.5,
+            "cache_creation_1h": 20.0,
+            "cache_read": 0.25,
+        },
+        "claude-fable-5": {
+            "input": 10.0,
+            "output": 50.0,
+            "cache_creation": 12.5,
+            "cache_creation_1h": 20.0,
+            "cache_read": 1.0,
+        },
+        "claude-mythos-5": {
+            "input": 10.0,
+            "output": 50.0,
+            "cache_creation": 12.5,
+            "cache_creation_1h": 20.0,
+            "cache_read": 1.0,
+        },
+        "claude-opus-5-5": {
+            "input": 4.0,
+            "output": 20.0,
+            "cache_creation": 5.0,
+            "cache_creation_1h": 8.0,
+            "cache_read": 0.2,
+        },
+        "claude-opus-5": {
+            "input": 5.0,
+            "output": 25.0,
+            "cache_creation": 6.25,
+            "cache_creation_1h": 10.0,
+            "cache_read": 0.5,
+        },
+        "claude-sonnet-5-5": {
+            "input": 2.0,
+            "output": 10.0,
+            "cache_creation": 2.5,
+            "cache_creation_1h": 4.0,
+            "cache_read": 0.1,
+        },
+        "claude-sonnet-5": {
+            "input": 2.0,
+            "output": 10.0,
+            "cache_creation": 2.5,
+            "cache_creation_1h": 4.0,
+            "cache_read": 0.2,
+        },
+        "claude-sonnet-4-6": {
+            "input": 3.0,
+            "output": 15.0,
+            "cache_creation": 3.75,
+            "cache_creation_1h": 6.0,
+            "cache_read": 0.3,
+        },
+        # Haiku 5.5, prompt <= HAIKU_TIER_THRESHOLD tokens (see TIERED_PRICING)
+        "claude-haiku-5-5": {
+            "input": 0.1,
+            "output": 0.5,
+            "cache_creation": 0.125,
+            "cache_creation_1h": 0.2,
+            "cache_read": 0.01,
+        },
+    }
+
+    # Per-request tiers: model -> (prompt-token threshold, rates when prompt > threshold).
+    # Prompt = input + cache creation + cache read tokens of the single request.
+    TIERED_PRICING: Dict[str, Any] = {
+        "claude-haiku-5-5": (
+            100_000,
+            {
+                "input": 0.5,
+                "output": 2.5,
+                "cache_creation": 0.625,
+                "cache_creation_1h": 1.0,
+                "cache_read": 0.05,
+            },
+        ),
+    }
+
+    # Fast mode (speed == "fast") bills every rate at 2x the standard row.
+    FAST_MODE_PRICING: Dict[str, float] = {
+        "claude-fable-5-2": 2.0,
+        "claude-mythos-5-2": 2.0,
+        "claude-opus-5-5": 2.0,
+        "claude-opus-5": 2.0,
+    }
+
+    # Surcharge for US-only inference (inference_geo == "us").
+    US_GEO_MULTIPLIER = 1.1
+
     def __init__(
         self, custom_pricing: Optional[Dict[str, Dict[str, float]]] = None
     ) -> None:
@@ -122,8 +241,10 @@ class PricingCalculator:
                           Should follow same structure as MODEL_PRICING.
         """
         # Use fallback pricing if no custom pricing provided
+        self._use_default_pricing = not custom_pricing
         self.pricing: Dict[str, Dict[str, float]] = custom_pricing or {
             **self.LEGACY_PRICING,
+            **self.GEN5_PRICING,
             "claude-3-sonnet": self.FALLBACK_PRICING["sonnet"],
             "claude-3-5-sonnet": self.FALLBACK_PRICING["sonnet"],
             "claude-sonnet-4-20250514": self.FALLBACK_PRICING["sonnet"],
@@ -145,6 +266,9 @@ class PricingCalculator:
         cache_read_tokens: int = 0,
         tokens: Optional[TokenCounts] = None,
         strict: bool = False,
+        cache_creation_1h_tokens: int = 0,
+        speed: Optional[str] = None,
+        inference_geo: Optional[str] = None,
     ) -> float:
         """Calculate cost with flexible API supporting both signatures.
 
@@ -155,6 +279,10 @@ class PricingCalculator:
             cache_creation_tokens: Number of cache creation tokens
             cache_read_tokens: Number of cache read tokens
             tokens: Optional TokenCounts object (takes precedence)
+            cache_creation_1h_tokens: Part of cache_creation_tokens written with
+                the 1-hour TTL (priced at the 1h rate; the rest at the 5m rate)
+            speed: "fast" for fast mode (models in FAST_MODE_PRICING only)
+            inference_geo: "us" applies the US-inference multiplier
 
         Returns:
             Total cost in USD
@@ -169,11 +297,19 @@ class PricingCalculator:
             output_tokens = tokens.output_tokens
             cache_creation_tokens = tokens.cache_creation_tokens
             cache_read_tokens = tokens.cache_read_tokens
+            cache_creation_1h_tokens = tokens.cache_creation_1h_tokens
+
+        cache_creation_1h_tokens = max(
+            0, min(cache_creation_1h_tokens, cache_creation_tokens)
+        )
+        is_fast = (speed or "").lower() == "fast" or model.lower().endswith("-fast")
+        is_us = (inference_geo or "").lower() == "us"
 
         # Create cache key
         cache_key = (
             f"{model}:{input_tokens}:{output_tokens}:"
-            f"{cache_creation_tokens}:{cache_read_tokens}"
+            f"{cache_creation_tokens}:{cache_read_tokens}:"
+            f"{cache_creation_1h_tokens}:{is_fast}:{is_us}"
         )
 
         # Check cache
@@ -182,16 +318,39 @@ class PricingCalculator:
 
         # Get pricing for model
         pricing = self._get_pricing_for_model(model, strict=strict)
+        normalized = normalize_model_name(model)
+
+        # Per-request tier (e.g. Haiku 5.5 above 100k prompt tokens)
+        tier = (
+            self.TIERED_PRICING.get(normalized) if self._use_default_pricing else None
+        )
+        if tier:
+            prompt_tokens = input_tokens + cache_creation_tokens + cache_read_tokens
+            if prompt_tokens > tier[0]:
+                pricing = tier[1]
 
         # Calculate costs (pricing is per million tokens)
+        cache_5m_tokens = cache_creation_tokens - cache_creation_1h_tokens
         cost = (
             (input_tokens / 1_000_000) * pricing["input"]
             + (output_tokens / 1_000_000) * pricing["output"]
-            + (cache_creation_tokens / 1_000_000)
+            + (cache_5m_tokens / 1_000_000)
             * pricing.get("cache_creation", pricing["input"] * 1.25)
+            + (cache_creation_1h_tokens / 1_000_000)
+            * pricing.get("cache_creation_1h", pricing["input"] * 2.0)
             + (cache_read_tokens / 1_000_000)
             * pricing.get("cache_read", pricing["input"] * 0.1)
         )
+
+        if is_fast and self._use_default_pricing:
+            if normalized not in self.FAST_MODE_PRICING:
+                logger.debug(
+                    f"Fast mode on {model}: no fast-mode rate known, "
+                    "billing at the standard rate (may underestimate)"
+                )
+            cost *= self.FAST_MODE_PRICING.get(normalized, 1.0)
+        if is_us:
+            cost *= self.US_GEO_MULTIPLIER
 
         # Round to 6 decimal places
         cost = round(cost, 6)
@@ -301,4 +460,7 @@ class PricingCalculator:
             output_tokens=output_tokens,
             cache_creation_tokens=cache_creation,
             cache_read_tokens=cache_read,
+            cache_creation_1h_tokens=entry_data.get("cache_creation_1h_tokens", 0) or 0,
+            speed=entry_data.get("speed"),
+            inference_geo=entry_data.get("inference_geo"),
         )
