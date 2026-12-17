@@ -120,6 +120,49 @@ def test_jsonl_session_metadata_reaches_warehouse(
     assert record["is_subagent"] is is_subagent
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    ("sidechain", "metadata", "expected_session", "expected_subagent"),
+    [
+        (False, {}, "session-1", False),
+        (False, {"sessionId": "session-2"}, "session-2", False),
+        (False, {"isSidechain": True}, "session-1", True),
+        (True, {"isSidechain": False}, "session-1", False),
+    ],
+)
+def test_streaming_records_keep_missing_session_metadata(
+    tmp_path: Path,
+    reverse: bool,
+    sidechain: bool,
+    metadata: Dict[str, object],
+    expected_session: str,
+    expected_subagent: bool,
+) -> None:
+    now = datetime(2024, 1, 2, tzinfo=timezone.utc)
+    common = {"timestamp": now.isoformat(), "requestId": "req", "message_id": "msg"}
+    rows = [
+        {
+            **common,
+            "output_tokens": 1,
+            "sessionId": "session-1",
+            "isSidechain": sidechain,
+        },
+        {**common, "output_tokens": 20, **metadata},
+    ]
+    if reverse:
+        rows.reverse()
+    (tmp_path / "events.jsonl").write_text(
+        "\n".join(map(json.dumps, rows)), encoding="utf-8"
+    )
+    entries, _ = load_usage_entries(tmp_path)
+    store = UsageWarehouse(tmp_path / "usage.json")
+    store.upsert_entries(entries, now=now)
+    (record,) = store.load()["records"]
+    assert record["output_tokens"] == 20
+    assert record["session_id"] == expected_session
+    assert record["is_subagent"] is expected_subagent
+
+
 def test_reimport_enriches_legacy_rows_without_erasing_known_metadata(
     tmp_path: Path,
 ) -> None:

@@ -317,7 +317,7 @@ def _create_unique_hash(data: Dict[str, Any]) -> Optional[str]:
 
 
 def _replaces_existing(candidate: UsageEntry, incumbent: UsageEntry) -> bool:
-    """Decide which of two records sharing a dedup key is the complete one.
+    """Select the complete record and fill its missing session metadata in place.
 
     Streaming writes several records per message under one key, each carrying
     the usage observed so far, so the counters are monotone within a key and
@@ -327,12 +327,10 @@ def _replaces_existing(candidate: UsageEntry, incumbent: UsageEntry) -> bool:
     resume would otherwise resolve to whichever file the filesystem happened
     to hand over first.
 
-    The winning record is kept whole. Taking a per-field maximum could
+    The winning usage snapshot is kept whole. Taking a per-field maximum could
     assemble a record that was never written, and ``cost_usd`` is derived from
     those fields, so the resulting cost would correspond to no observation.
     """
-    if candidate.output_tokens != incumbent.output_tokens:
-        return candidate.output_tokens > incumbent.output_tokens
 
     def _total(entry: UsageEntry) -> int:
         return (
@@ -342,7 +340,17 @@ def _replaces_existing(candidate: UsageEntry, incumbent: UsageEntry) -> bool:
             + entry.cache_read_tokens
         )
 
-    return _total(candidate) > _total(incumbent)
+    if candidate.output_tokens != incumbent.output_tokens:
+        replace = candidate.output_tokens > incumbent.output_tokens
+    else:
+        replace = _total(candidate) > _total(incumbent)
+
+    winner, other = (candidate, incumbent) if replace else (incumbent, candidate)
+    if winner.session_id is None:
+        winner.session_id = other.session_id
+    if winner.is_subagent is None:
+        winner.is_subagent = other.is_subagent
+    return replace
 
 
 def _extract_project(data: Dict[str, Any]) -> str:
