@@ -198,9 +198,11 @@ def _build_sessions(
         current: Optional[_Session] = None
         for record in group_records:
             timestamp = _parse_timestamp(record["timestamp"])
-            if current is None or timestamp - current["actual_end"] >= SESSION_DURATION:
+            if current is None or timestamp >= current["end"]:
                 if current is not None:
-                    sessions.append(_finalize_session(current, event_rows))
+                    sessions.append(
+                        _finalize_session(current, event_rows, next_start=timestamp)
+                    )
                 current = _new_session(source_kind, source_account, project, timestamp)
             _add_record_to_session(current, record, timestamp)
 
@@ -240,14 +242,21 @@ def _add_record_to_session(
 
 
 def _finalize_session(
-    session: _Session, limit_events: Sequence[Dict[str, Any]]
+    session: _Session,
+    limit_events: Sequence[Dict[str, Any]],
+    *,
+    next_start: Optional[datetime] = None,
 ) -> _Session:
-    session["ended_by_limit"] = _session_has_limit_event(session, limit_events)
+    session["ended_by_limit"] = _session_has_limit_event(
+        session, limit_events, next_start
+    )
     return session
 
 
 def _session_has_limit_event(
-    session: _Session, limit_events: Sequence[Dict[str, Any]]
+    session: _Session,
+    limit_events: Sequence[Dict[str, Any]],
+    next_start: Optional[datetime],
 ) -> bool:
     for event in limit_events:
         source_kind, source_account = _source_parts(event.get("source") or {})
@@ -261,6 +270,10 @@ def _session_has_limit_event(
         try:
             timestamp = _parse_timestamp(event["timestamp"])
         except (KeyError, ValueError, TypeError):
+            continue
+        # A shared boundary belongs to the next session. Otherwise keep the
+        # closing instant inclusive, even when there is no later usage.
+        if timestamp == next_start:
             continue
         if session["start"] <= timestamp <= session["end"]:
             return True
