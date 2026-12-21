@@ -210,6 +210,34 @@ def test_continuous_usage_splits_at_five_hour_boundary(tmp_path: Path) -> None:
     assert [row["duration_minutes"] for row in rates] == [240, 60]
 
 
+def test_boundary_limit_without_usage_at_the_boundary(tmp_path: Path) -> None:
+    store = UsageWarehouse(tmp_path / "usage.json")
+    base = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    now = base.replace(hour=6)
+    store.upsert_entries(
+        [
+            _entry(base, message_id="m1", total_tokens=100),
+            _entry(base.replace(hour=4), message_id="m2", total_tokens=200),
+        ],
+        now=now,
+    )
+    store.upsert_limit_events(
+        [
+            {
+                "timestamp": base.replace(hour=5),
+                "source": {"kind": "claude_code_jsonl", "account": "profile-a"},
+            }
+        ]
+    )
+
+    report = build_warehouse_report(store, "sessions", now=now)
+    assert report["summary"]["limit_ended_sessions"] == 1
+
+    store.upsert_entries([_entry(now, message_id="m3", total_tokens=300)], now=now)
+    report = build_warehouse_report(store, "sessions", now=now)
+    assert [row["ended_by_limit"] for row in report["sessions"]] == [True, False]
+
+
 def test_burn_rate_report_tracks_session_rates(tmp_path: Path) -> None:
     store = UsageWarehouse(tmp_path / "usage.json")
     base = datetime(2024, 1, 1, tzinfo=timezone.utc)
