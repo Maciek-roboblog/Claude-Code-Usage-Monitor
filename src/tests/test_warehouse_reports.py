@@ -177,6 +177,39 @@ def test_limit_events_do_not_mark_other_projects_on_same_source(
     assert by_project == {"/workspace/app": False, "/workspace/other": True}
 
 
+def test_continuous_usage_splits_at_five_hour_boundary(tmp_path: Path) -> None:
+    store = UsageWarehouse(tmp_path / "usage.json")
+    base = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    boundary = base.replace(hour=5)
+    now = base.replace(hour=6)
+    store.upsert_entries(
+        [
+            _entry(base, message_id="m1", total_tokens=100),
+            _entry(base.replace(hour=4), message_id="m2", total_tokens=200),
+            _entry(boundary, message_id="m3", total_tokens=300),
+            _entry(now, message_id="m4", total_tokens=400),
+        ],
+        now=now,
+    )
+    store.upsert_limit_events(
+        [
+            {
+                "timestamp": boundary,
+                "source": {"kind": "claude_code_jsonl", "account": "profile-a"},
+            }
+        ]
+    )
+
+    report = build_warehouse_report(store, "sessions", now=now)
+    sessions = report["sessions"]
+    assert [row["total_tokens"] for row in sessions] == [300, 700]
+    assert [row["ended_by_limit"] for row in sessions] == [False, True]
+    assert report["summary"]["token_percentiles"]["p90"] == 700
+
+    rates = build_warehouse_report(store, "burn-rate", now=now)["burn_rate"]
+    assert [row["duration_minutes"] for row in rates] == [240, 60]
+
+
 def test_burn_rate_report_tracks_session_rates(tmp_path: Path) -> None:
     store = UsageWarehouse(tmp_path / "usage.json")
     base = datetime(2024, 1, 1, tzinfo=timezone.utc)

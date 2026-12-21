@@ -198,7 +198,7 @@ def _build_sessions(
         current: Optional[_Session] = None
         for record in group_records:
             timestamp = _parse_timestamp(record["timestamp"])
-            if current is None or timestamp - current["actual_end"] >= SESSION_DURATION:
+            if current is None or timestamp >= current["end"]:
                 if current is not None:
                     sessions.append(_finalize_session(current, event_rows))
                 current = _new_session(source_kind, source_account, project, timestamp)
@@ -262,7 +262,7 @@ def _session_has_limit_event(
             timestamp = _parse_timestamp(event["timestamp"])
         except (KeyError, ValueError, TypeError):
             continue
-        if session["start"] <= timestamp <= session["end"]:
+        if session["start"] <= timestamp < session["end"]:
             return True
     return False
 
