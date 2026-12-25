@@ -1,9 +1,7 @@
 """Tests for macOS appearance detection in BackgroundDetector."""
 
 import subprocess
-from unittest.mock import patch, MagicMock
-
-import pytest
+from unittest.mock import MagicMock, patch
 
 from claude_monitor.terminal.themes import BackgroundDetector, BackgroundType
 
@@ -34,7 +32,9 @@ class TestCheckMacosAppearance:
         assert result == BackgroundType.LIGHT
 
     @patch("subprocess.run")
-    def test_unexpected_nonzero_exit_falls_back_to_dark(self, mock_run: MagicMock) -> None:
+    def test_unexpected_nonzero_exit_falls_back_to_dark(
+        self, mock_run: MagicMock
+    ) -> None:
         """Non-zero exit with unexpected stderr falls back to DARK for contrast safety."""
         mock_run.return_value = MagicMock(
             returncode=1,
@@ -82,9 +82,7 @@ class TestAppleTerminalDetection:
 
     @patch.dict("os.environ", {"TERM_PROGRAM": "Apple_Terminal"}, clear=True)
     @patch.object(BackgroundDetector, "_check_macos_appearance")
-    def test_apple_terminal_light_mode(
-        self, mock_appearance: MagicMock
-    ) -> None:
+    def test_apple_terminal_light_mode(self, mock_appearance: MagicMock) -> None:
         """Apple Terminal in light mode returns LIGHT."""
         mock_appearance.return_value = BackgroundType.LIGHT
         result = BackgroundDetector._check_environment_hints()
