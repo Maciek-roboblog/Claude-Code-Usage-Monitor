@@ -632,3 +632,60 @@ class TestP90Calculator:
         result = _calculate_p90_from_blocks(blocks, config)
 
         assert 8000 <= result <= 10000
+
+    def test_p90_single_limit_hit_session(self) -> None:
+        """One session that hit a limit gives its own total as the P90."""
+        from claude_monitor.core.p90_calculator import (
+            P90Config,
+            _calculate_p90_from_blocks,
+        )
+
+        config = P90Config(
+            common_limits=[10000],
+            limit_threshold=0.9,
+            default_min_limit=5000,
+            cache_ttl_seconds=300,
+        )
+
+        # Only the 9500 session counts as a limit hit (>= 9000)
+        blocks = [
+            {"totalTokens": 9500, "isGap": False, "isActive": False},
+            {"totalTokens": 2000, "isGap": False, "isActive": False},
+            {"totalTokens": 3000, "isGap": False, "isActive": False},
+        ]
+
+        assert _calculate_p90_from_blocks(blocks, config) == 9500
+
+    def test_p90_single_completed_session(self) -> None:
+        """One completed session without a limit hit gives its own total."""
+        from claude_monitor.core.p90_calculator import (
+            P90Config,
+            _calculate_p90_from_blocks,
+        )
+
+        config = P90Config(
+            common_limits=[100000],
+            limit_threshold=0.9,
+            default_min_limit=1000,
+            cache_ttl_seconds=300,
+        )
+
+        # The active session is not used, so one data point is left
+        blocks = [
+            {"totalTokens": 7000, "isGap": False, "isActive": False},
+            {"totalTokens": 3000, "isGap": False, "isActive": True},
+        ]
+
+        assert _calculate_p90_from_blocks(blocks, config) == 7000
+
+    def test_custom_plan_limit_with_one_limit_hit_session(self) -> None:
+        """The custom plan uses the one limit-hit session, not the default."""
+        from claude_monitor.core.plans import get_token_limit
+
+        blocks = [
+            {"totalTokens": 90000, "isGap": False, "isActive": False},
+            {"totalTokens": 4000, "isGap": False, "isActive": False},
+            {"totalTokens": 1500, "isGap": False, "isActive": True},
+        ]
+
+        assert get_token_limit("custom", blocks) == 90000
