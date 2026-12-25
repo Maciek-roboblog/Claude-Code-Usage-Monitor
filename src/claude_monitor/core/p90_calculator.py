@@ -45,6 +45,10 @@ def _calculate_p90_from_blocks(blocks: Sequence[Dict[str, Any]], cfg: P90Config)
         )
     if not hits:
         return cfg.default_min_limit
+    if len(hits) == 1:
+        # quantiles() needs two data points before Python 3.13 and raises
+        # StatisticsError with one. A single session is its own P90.
+        return max(hits[0], cfg.default_min_limit)
     q: float = quantiles(hits, n=10)[8]
     return max(int(q), cfg.default_min_limit)
 
