@@ -373,7 +373,7 @@ class TimezoneHandler:
             return None
 
         iso_tz_pattern: str = (
-            r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})?"
+            r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]\d{2}:?\d{2})?"
         )
         match: Optional[re.Match[str]] = re.match(iso_tz_pattern, timestamp_str)
         if match:
@@ -387,7 +387,7 @@ class TimezoneHandler:
                 if tz_str == "Z":
                     return dt.replace(tzinfo=pytz.UTC)
                 if tz_str:
-                    return datetime.fromisoformat(timestamp_str)
+                    return dt.replace(tzinfo=datetime.strptime(tz_str, "%z").tzinfo)
                 return self.default_tz.localize(dt)
             except Exception as e:
                 logger.debug(f"Failed to parse ISO timestamp: {e}")
