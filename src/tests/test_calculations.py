@@ -474,6 +474,28 @@ class TestP90Calculator:
         assert isinstance(result, int)
         assert result > 0
 
+    def test_calculate_p90_from_blocks_single_session(self) -> None:
+        from claude_monitor.core.p90_calculator import (
+            P90Calculator,
+            P90Config,
+            _calculate_p90_from_blocks,
+        )
+
+        config = P90Config(
+            common_limits=[10000, 50000],
+            limit_threshold=0.9,
+            default_min_limit=5000,
+            cache_ttl_seconds=300,
+        )
+
+        hit = [{"totalTokens": 48000, "isGap": False, "isActive": False}]
+        assert _calculate_p90_from_blocks(hit, config) == 48000
+
+        no_hit = [{"totalTokens": 7000, "isGap": False, "isActive": False}]
+        assert _calculate_p90_from_blocks(no_hit, config) == 7000
+
+        assert P90Calculator(config).calculate_p90_limit(hit) == 48000
+
     def test_calculate_p90_from_blocks_empty(self) -> None:
         """Test _calculate_p90_from_blocks with empty or invalid blocks."""
         from claude_monitor.core.p90_calculator import (
