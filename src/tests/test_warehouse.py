@@ -250,6 +250,7 @@ def test_warehouse_keeps_one_complete_snapshot_across_refreshes(tmp_path: Path) 
         now,
         message_id="msg",
         request_id="req",
+        input_tokens=3000,  # More total tokens must not outweigh fewer output tokens.
         output_tokens=3,
         cost_usd=0.01,
     )
@@ -262,7 +263,7 @@ def test_warehouse_keeps_one_complete_snapshot_across_refreshes(tmp_path: Path) 
     )
 
     same_output = _entry(
-        now.replace(second=5),
+        now.replace(second=15),
         message_id="msg",
         request_id="req",
         input_tokens=80,
@@ -278,6 +279,26 @@ def test_warehouse_keeps_one_complete_snapshot_across_refreshes(tmp_path: Path) 
     fresh = UsageWarehouse(tmp_path / "fresh.json")
     fresh.upsert_entries([complete], now=now)
     assert store.load() == fresh.load()
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_warehouse_equal_usage_uses_latest_day_for_retention(
+    tmp_path: Path, reverse: bool
+) -> None:
+    store = UsageWarehouse(tmp_path / "usage.json", retention_days=1)
+    now = datetime(2024, 1, 2, tzinfo=timezone.utc)
+    snapshots = [
+        _entry(now.replace(day=1, hour=23), message_id="msg", request_id="req"),
+        _entry(now, message_id="msg", request_id="req"),
+    ]
+    for entry in reversed(snapshots) if reverse else snapshots:
+        store.upsert_entries([entry], now=now)
+
+    assert [row["day"] for row in store.query_daily()] == ["2024-01-02"]
+    store.upsert_entries([], now=now.replace(day=3))
+    assert [row["day"] for row in store.query_daily()] == ["2024-01-02"]
+    store.upsert_entries([], now=now.replace(day=4))
+    assert store.query_daily() == []
 
 
 @pytest.mark.parametrize(

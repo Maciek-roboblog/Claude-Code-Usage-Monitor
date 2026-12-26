@@ -342,7 +342,12 @@ def _replaces_existing(candidate: UsageEntry, incumbent: UsageEntry) -> bool:
             + entry.cache_read_tokens
         )
 
-    return _total(candidate) > _total(incumbent)
+    # Equal usage can straddle midnight. Use the most recent observation
+    # so the reporting day and retention do not depend on traversal order.
+    return (_total(candidate), candidate.timestamp) > (
+        _total(incumbent),
+        incumbent.timestamp,
+    )
 
 
 def _extract_project(data: Dict[str, Any]) -> str:

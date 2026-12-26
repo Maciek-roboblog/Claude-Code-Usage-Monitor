@@ -334,7 +334,7 @@ claude-monitor --warehouse --view sessions --output csv
 claude-monitor --warehouse --view burn-rate --output csv
 ```
 
-When streaming snapshots of one message have different timestamps, the next usage import keeps the snapshot with the most output tokens, breaking ties by total tokens. This applies only when the message ID, request ID, source, account, project, and model match. Records missing either ID keep their timestamp-based identity.
+When streaming snapshots of one message have different timestamps, the next usage import keeps the snapshot with the most output tokens, breaking ties by total tokens and then by the latest timestamp. The selected snapshot's UTC day determines reporting and retention. This applies only when the message ID, request ID, source, account, project, and model match. Records missing either ID keep their timestamp-based identity.
 
 ### Configuration Options
 

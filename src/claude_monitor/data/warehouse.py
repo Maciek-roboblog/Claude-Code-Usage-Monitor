@@ -264,9 +264,14 @@ class UsageWarehouse:
 
             # Match the reader's selection within a single scan.
             previous = winners.get(key)
-            if previous is None or (record["output_tokens"], record["total_tokens"]) > (
+            if previous is None or (
+                record["output_tokens"],
+                record["total_tokens"],
+                record["timestamp"],
+            ) > (
                 previous["output_tokens"],
                 previous["total_tokens"],
+                previous["timestamp"],
             ):
                 winners[key] = record
         return list(winners.values())

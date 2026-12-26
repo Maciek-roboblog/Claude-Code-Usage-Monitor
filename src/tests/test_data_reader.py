@@ -297,6 +297,21 @@ class TestStreamingRecordSelection:
         assert len(entries) == 1
         assert entries[0].output_tokens == 2400
 
+    @pytest.mark.parametrize("reverse", [False, True])
+    def test_equal_usage_keeps_the_latest_timestamp(
+        self, tmp_path: Path, reverse: bool
+    ) -> None:
+        root = tmp_path / "projects"
+        rows = [self._record(2400), self._record(2400)]
+        rows[1]["timestamp"] = "2024-01-01T05:00:01-07:00"
+        self._write_jsonl(root / "main.jsonl", rows[::-1] if reverse else rows)
+
+        entries, _ = load_usage_entries(data_path=str(root))
+
+        assert [entry.timestamp for entry in entries] == [
+            datetime(2024, 1, 1, 12, 0, 1, tzinfo=timezone.utc)
+        ]
+
     def test_selection_does_not_depend_on_traversal_order(self, tmp_path: Path) -> None:
         """A key restated across files must resolve the same either way.
 
