@@ -241,3 +241,69 @@ def test_persist_usage_to_warehouse_returns_error_instead_of_raising(
         record.levelname == "WARNING" and "disk full" in record.message
         for record in caplog.records
     )
+
+
+def test_warehouse_keeps_one_complete_snapshot_across_refreshes(tmp_path: Path) -> None:
+    store = UsageWarehouse(tmp_path / "usage.json")
+    now = datetime(2024, 1, 2, 12, tzinfo=timezone.utc)
+    partial = _entry(
+        now,
+        message_id="msg",
+        request_id="req",
+        output_tokens=3,
+        cost_usd=0.01,
+    )
+    complete = _entry(
+        now.replace(second=10),
+        message_id="msg",
+        request_id="req",
+        output_tokens=2400,
+        cost_usd=0.30,
+    )
+
+    same_output = _entry(
+        now.replace(second=5),
+        message_id="msg",
+        request_id="req",
+        input_tokens=80,
+        output_tokens=2400,
+    )
+
+    store.upsert_entries([partial], now=now)
+    store.upsert_entries([same_output], now=now)
+    store.upsert_entries([complete], now=now)
+    # A later rescan can see only the partial copy in another transcript.
+    store.upsert_entries([partial], now=now)
+
+    fresh = UsageWarehouse(tmp_path / "fresh.json")
+    fresh.upsert_entries([complete], now=now)
+    assert store.load() == fresh.load()
+
+
+@pytest.mark.parametrize(
+    "message_id, request_id, account",
+    [
+        ("", "req", "profile-a"),
+        ("msg", "", "profile-a"),
+        ("msg", "unknown", "profile-a"),
+        ("msg", "req", "profile-b"),
+    ],
+)
+def test_warehouse_keeps_incomplete_ids_and_different_accounts_separate(
+    tmp_path: Path, message_id: str, request_id: str, account: str
+) -> None:
+    store = UsageWarehouse(tmp_path / "usage.json")
+    now = datetime(2024, 1, 2, 12, tzinfo=timezone.utc)
+    entries = [
+        _entry(now, message_id=message_id, request_id=request_id),
+        _entry(
+            now.replace(second=1),
+            message_id=message_id,
+            request_id=request_id,
+            source_account=account,
+        ),
+    ]
+
+    store.upsert_entries(entries, now=now)
+
+    assert len(store.load()["records"]) == 2

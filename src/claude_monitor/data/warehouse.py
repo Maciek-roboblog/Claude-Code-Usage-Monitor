@@ -77,6 +77,7 @@ class UsageWarehouse:
             records_by_key[record["key"]] = record
 
         records = self._prune_records(records_by_key.values(), now=now)
+        records = self._deduplicate_snapshots(records)
         records.sort(
             key=lambda record: (
                 record["day"],
@@ -237,6 +238,38 @@ class UsageWarehouse:
             for record in records
             if str(record.get("day", "")) >= cutoff.isoformat()
         ]
+
+    @staticmethod
+    def _deduplicate_snapshots(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Keep one whole streaming snapshot even if later scans saw a new timestamp."""
+        winners: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
+        for record in records:
+            message = record.get("message_id")
+            request = record.get("request_id")
+            # The reader uses "unknown" for a missing request ID. Keep the
+            # timestamp-based identity unless both IDs identify the message.
+            if not message or not request or request == "unknown":
+                winners[(record["key"],)] = record
+                continue
+
+            source = record["source"]
+            key = (
+                source.get("kind"),
+                source.get("account"),
+                record["project"],
+                record["model"],
+                message,
+                request,
+            )
+
+            # Match the reader's selection within a single scan.
+            previous = winners.get(key)
+            if previous is None or (record["output_tokens"], record["total_tokens"]) > (
+                previous["output_tokens"],
+                previous["total_tokens"],
+            ):
+                winners[key] = record
+        return list(winners.values())
 
     def _write_document(self, doc: Dict[str, Any]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
