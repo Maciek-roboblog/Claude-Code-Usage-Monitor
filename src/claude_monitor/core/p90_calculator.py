@@ -45,7 +45,7 @@ def _calculate_p90_from_blocks(blocks: Sequence[Dict[str, Any]], cfg: P90Config)
         )
     if not hits:
         return cfg.default_min_limit
-    q: float = quantiles(hits, n=10)[8]
+    q: float = quantiles(hits, n=10)[8] if len(hits) > 1 else hits[0]
     return max(int(q), cfg.default_min_limit)
 
 
