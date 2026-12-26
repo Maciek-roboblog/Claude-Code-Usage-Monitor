@@ -467,6 +467,14 @@ class TestTimezoneHandler:
         assert result is not None
         assert result.tzinfo is not None
 
+    def test_parse_timestamp_iso_with_offset_without_colon(self) -> None:
+        handler = TimezoneHandler()
+        result = handler.parse_timestamp("2024-01-01T12:00:00+0200")
+        assert result == datetime(2024, 1, 1, 10, 0, tzinfo=pytz.UTC)
+
+        result = handler.parse_timestamp("2024-01-01T12:00:00.5-0530")
+        assert result == datetime(2024, 1, 1, 17, 30, 0, 500000, tzinfo=pytz.UTC)
+
     def test_parse_timestamp_iso_with_microseconds(self) -> None:
         """Test parsing ISO timestamp with microseconds."""
         handler = TimezoneHandler()
