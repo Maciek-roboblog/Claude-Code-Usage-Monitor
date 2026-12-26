@@ -201,6 +201,13 @@ class TestFormattingAdvanced:
         assert format_number_abbreviated(1_250_000) == "1.2M"
         assert format_number_abbreviated(-1500) == "-1.5k"
 
+    def test_format_number_abbreviated_promotes_rounded_values(self) -> None:
+        assert format_number_abbreviated(999_950) == "1M"
+        assert format_number_abbreviated(999_999) == "1M"
+        assert format_number_abbreviated(999_950_000) == "1B"
+        assert format_number_abbreviated(-999_960) == "-1M"
+        assert format_number_abbreviated(999_940) == "999.9k"
+
     def test_render_sparkline_is_explicitly_available_for_opt_in_views(self) -> None:
         assert render_sparkline([]) == ""
         assert render_sparkline([5]) == "▁"

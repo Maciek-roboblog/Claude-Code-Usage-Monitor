@@ -33,7 +33,7 @@ def format_number_abbreviated(value: Union[int, float]) -> str:
     sign = "-" if value < 0 else ""
     absolute = abs(float(value))
     for threshold, suffix in ((1_000_000_000, "B"), (1_000_000, "M"), (1_000, "k")):
-        if absolute >= threshold:
+        if absolute >= threshold or round(absolute * 1000 / threshold, 1) >= 1000:
             scaled = absolute / threshold
             text = f"{scaled:.1f}".rstrip("0").rstrip(".")
             return f"{sign}{text}{suffix}"
