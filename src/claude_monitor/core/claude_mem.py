@@ -112,6 +112,7 @@ class ClaudeMemConfig:
     max_scan_ops: int = DEFAULT_MAX_SCAN_OPS
     max_scrub_passes: int = DEFAULT_MAX_SCRUB_PASSES
     locked_project: str = ""
+    env_resolved: bool = False
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -895,6 +896,7 @@ def resolve_config(
         allow_save=allow_save,
         allow_remote=allow_remote,
         locked_project=locked_project,
+        env_resolved=True,
     )
 
 
@@ -1005,7 +1007,9 @@ class ClaudeMemClient:
                 return None, "project_mismatch"
             return self.config.locked_project, None
 
-        env_raw = os.environ.get("CLAUDE_MEM_PROJECT")
+        env_raw = (
+            None if self.config.env_resolved else os.environ.get("CLAUDE_MEM_PROJECT")
+        )
         if env_raw is not None:
             valid_env = validate_project(env_raw)
             if valid_env is None:

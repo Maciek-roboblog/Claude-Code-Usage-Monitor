@@ -101,6 +101,11 @@ def _start_mock_server() -> tuple[ThreadingHTTPServer, _MockWorkerState, str]:
     return server, state, f"http://{host}:{port}"
 
 
+@pytest.fixture(autouse=True)
+def _isolate_claude_mem_project_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CLAUDE_MEM_PROJECT", raising=False)
+
+
 @pytest.fixture
 def mock_worker():
     server, state, base_url = _start_mock_server()
@@ -1048,3 +1053,19 @@ def test_gate2_r2_invariants_repr_health_semantic_cl_and_project_lock(
     assert direct_mismatch["ok"] is False
     assert direct_mismatch["error"] == "project_mismatch"
     assert state.requests == []
+
+    # 6. resolve_config(environ=...) suppresses live process CLAUDE_MEM_PROJECT override
+    state.requests.clear()
+    state.handler = lambda _m, _p, _h, _b: (
+        200,
+        {},
+        json.dumps({"observations": []}).encode(),
+    )
+    resolved_cfg = resolve_config(
+        workspace_dir=Path("/tmp/resolved-env-proj"),
+        environ={"CLAUDE_MEM_ENABLED": "1", "CLAUDE_MEM_WORKER_URL": base_url},
+    )
+    assert resolved_cfg.env_resolved is True
+    resolved_res = ClaudeMemClient(resolved_cfg).search("hello")
+    assert resolved_res["ok"] is True
+    assert len(state.requests) == 1
