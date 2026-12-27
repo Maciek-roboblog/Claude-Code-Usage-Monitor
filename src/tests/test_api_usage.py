@@ -193,7 +193,7 @@ def test_read_oauth_token_uses_macos_keychain_when_file_missing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
-    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(api_usage.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(api_usage.sys, "platform", "darwin")
     calls: list[list[str]] = []
 
@@ -223,7 +223,7 @@ def test_read_oauth_token_keychain_failures_return_none(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
-    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(api_usage.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(api_usage.sys, "platform", "darwin")
 
     monkeypatch.setattr(
@@ -259,7 +259,7 @@ def test_read_oauth_token_skips_keychain_off_macos(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
-    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(api_usage.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(api_usage.sys, "platform", "linux")
     called: list[Any] = []
 
@@ -297,7 +297,7 @@ def test_read_oauth_token_reads_credentials_file_before_keychain(
     creds = tmp_path / ".claude" / ".credentials.json"
     creds.parent.mkdir(parents=True)
     creds.write_text(json.dumps({"accessToken": "file-tok"}))
-    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(api_usage.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(api_usage.sys, "platform", "darwin")
     monkeypatch.setattr(
         api_usage.subprocess,
@@ -314,7 +314,7 @@ def test_read_api_limits_logs_debug_when_no_token(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
-    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(api_usage.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(api_usage.sys, "platform", "linux")
     opener = _Opener({})
 
