@@ -199,7 +199,7 @@ def _read_keychain_credentials() -> Optional[Any]:
             check=False,
             timeout=_KEYCHAIN_TIMEOUT_SECONDS,
         )
-    except (OSError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
         logger.debug("Could not read OAuth credentials from macOS Keychain: %s", exc)
         return None
     if result.returncode != 0 or not result.stdout.strip():
@@ -290,10 +290,18 @@ def read_api_limits(
 
     token = read_oauth_token(credentials_path)
     if not token:
+        if credentials_path is not None:
+            checked = f"CLAUDE_CODE_OAUTH_TOKEN or {credentials_path}"
+        else:
+            checked = (
+                f"CLAUDE_CODE_OAUTH_TOKEN, "
+                f"{Path.home() / '.claude' / '.credentials.json'}"
+            )
+            if sys.platform == "darwin":
+                checked += ", or macOS Keychain"
         logger.debug(
-            "No OAuth token found for --api (CLAUDE_CODE_OAUTH_TOKEN, %s, or macOS "
-            "Keychain); skipping experimental API request",
-            credentials_path or (Path.home() / ".claude" / ".credentials.json"),
+            "No OAuth token found for --api (%s); skipping experimental API request",
+            checked,
         )
         return _cached_limits(cache, now, ttl_seconds)
 

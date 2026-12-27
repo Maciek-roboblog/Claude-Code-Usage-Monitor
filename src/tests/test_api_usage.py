@@ -248,6 +248,12 @@ def test_read_oauth_token_keychain_failures_return_none(
     )
     assert read_oauth_token() is None
 
+    def raise_decode_error(*args: Any, **kwargs: Any) -> Any:
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+    monkeypatch.setattr(api_usage.subprocess, "run", raise_decode_error)
+    assert read_oauth_token() is None
+
 
 def test_read_oauth_token_skips_keychain_off_macos(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -323,3 +329,4 @@ def test_read_api_limits_logs_debug_when_no_token(
     assert out is None
     assert opener.requests == []
     assert "No OAuth token found for --api" in caplog.text
+    assert "macOS Keychain" not in caplog.text
