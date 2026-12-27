@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import http.client
 import json
+import socket
 import sys
 import threading
 import time
@@ -545,6 +547,16 @@ def test_url_revalidation_loopback_remote_and_project_lock(
     assert is_loopback_host("::ffff:127.0.0.1") is True
     assert is_loopback_host("192.168.1.5") is False
     assert is_loopback_host("2130706433") is False
+    assert is_loopback_host("127.0.0.1%2eexample.com") is False
+
+    assert (
+        validate_worker_url("http://127.0.0.1%2eexample.com:37777")[1]
+        == "invalid_worker_url"
+    )
+    assert (
+        validate_worker_url("http://[::1%2eexample.com]:37777")[1]
+        == "invalid_worker_url"
+    )
 
     assert (
         validate_worker_url("http://user:pass@127.0.0.1:37777")[1]
@@ -784,3 +796,255 @@ def test_usage_block_bridge_and_progressive_recall(
     recall_res = client.recall("usage session block summary over twenty chars")
     assert recall_res["ok"] is True
     assert [r["id"] for r in recall_res["observations"]] == [7]
+
+    # Posted usage metadata preserves numeric total_tokens while redacting credential keys
+    save_req = next(r for r in state.requests if r.path == "/api/memory/save")
+    posted_meta = json.loads(save_req.body.decode())["metadata"]
+    assert posted_meta["total_tokens"] == 1500
+    assert isinstance(posted_meta["total_tokens"], int)
+
+
+def test_coderabbit_regressions_cycles_protocol_error_obs_type_and_recall_tl(
+    mock_worker: tuple[str, _MockWorkerState],
+) -> None:
+    base_url, state = mock_worker
+
+    # 1. Disabled/non-opt-in record_session_usage returns gate error before formatting malformed block
+    disabled_client = ClaudeMemClient(
+        ClaudeMemConfig(enabled=False, worker_url=base_url, project="p1")
+    )
+    assert (
+        disabled_client.record_session_usage({"id": "b", "cost_usd": "n/a"})["error"]
+        == "disabled"
+    )
+    no_save_client = ClaudeMemClient(
+        ClaudeMemConfig(
+            enabled=True, allow_save=False, worker_url=base_url, project="p1"
+        )
+    )
+    assert (
+        no_save_client.record_session_usage({"id": "b", "cost_usd": "n/a"})["error"]
+        == "save_disabled"
+    )
+
+    # 2. Cyclic metadata dict/list & metadata pass_exhausted + obs_type scrubbing
+    cyclic_dict: dict[str, Any] = {}
+    cyclic_dict["self"] = cyclic_dict
+    assert redact_metadata(cyclic_dict) == ({}, True)
+
+    cyclic_list: list[Any] = []
+    cyclic_list.append(cyclic_list)
+    assert redact_metadata({"items": cyclic_list}) == ({}, True)
+
+    # Numeric token metric preserved while credential keys and non-numeric token values redacted
+    clean_meta, meta_aborted = redact_metadata(
+        {
+            "total_tokens": 2048,
+            "access_token": "secret-access",
+            "api_token": "secret-api",
+        }
+    )
+    assert meta_aborted is False
+    assert clean_meta["total_tokens"] == 2048
+    assert clean_meta["access_token"] == "[REDACTED]"
+    assert clean_meta["api_token"] == "[REDACTED]"
+
+    tight_client = ClaudeMemClient(
+        ClaudeMemConfig(
+            enabled=True,
+            allow_save=True,
+            worker_url=base_url,
+            project="p1",
+            max_scrub_passes=1,
+        )
+    )
+    exhausted_meta_res = tight_client.save_memory(
+        "clean body",
+        metadata={"note": "ok <priv<private>x</private>ate>secret</private>"},
+    )
+    assert exhausted_meta_res["ok"] is False
+    assert exhausted_meta_res["pass_exhausted"] is True
+    assert exhausted_meta_res["truncated"] is False
+    assert exhausted_meta_res["error"] == "private_scan_refused"
+
+    # obs_type scrubbing
+    state.handler = lambda _m, _p, _h, _b: (200, {}, b'{"success": true, "id": 9}')
+    writer = ClaudeMemClient(
+        ClaudeMemConfig(
+            enabled=True, allow_save=True, worker_url=base_url, project="p1"
+        )
+    )
+    obs_res = writer.save_memory("note", obs_type="<private>hidden</private>")
+    assert obs_res["ok"] is True
+    sent_save = json.loads(state.requests[-1].body.decode())
+    assert "<private>" not in sent_save["type"]
+    assert "hidden" not in sent_save["type"]
+    assert sent_save["type"] == "discovery"
+
+    # 3. >4300-digit ID inside structural string skipped cleanly without ValueError
+    huge_id_str = "9" * 4500
+    state.handler = lambda _m, _p, _h, _b: (
+        200,
+        {},
+        json.dumps(
+            {"context": f"| #{huge_id_str} | huge |\n| #42 | valid |", "count": 2}
+        ).encode(),
+    )
+    sem_huge = writer.semantic_context("query long enough for semantic endpoint")
+    assert sem_huge["ok"] is True
+    assert sem_huge["observation_ids"] == [42]
+
+    # 4. Timeline fallback failure exposed in recall(), while empty ok timeline stays ok=True
+    def _tl_fail_handler(
+        _method: str, path: str, _hdrs: dict[str, str], _body: bytes
+    ) -> tuple[int, dict[str, str], bytes]:
+        if path == "/api/context/semantic":
+            return 200, {}, json.dumps({"context": "", "count": 0}).encode()
+        if path.startswith("/api/timeline"):
+            return 503, {}, b'{"error": "unavailable"}'
+        return 200, {}, b"{}"
+
+    state.handler = _tl_fail_handler
+    tl_fail_recall = writer.recall("semantic query with zero ids and failing timeline")
+    assert tl_fail_recall["ok"] is False
+    assert tl_fail_recall["error"] == "http_503"
+
+    # 5. Malformed HTTP status line returns structured protocol_error (BadStatusLine)
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    bad_port = srv.getsockname()[1]
+
+    def _serve_bad_http() -> None:
+        conn, _ = srv.accept()
+        with conn:
+            conn.recv(4096)
+            conn.sendall(b"not-http\r\n\r\n")
+
+    t = threading.Thread(target=_serve_bad_http, daemon=True)
+    t.start()
+    try:
+        bad_http_client = ClaudeMemClient(
+            ClaudeMemConfig(
+                enabled=True, worker_url=f"http://127.0.0.1:{bad_port}", project="p1"
+            )
+        )
+        bad_res = bad_http_client.health()
+        assert bad_res["ok"] is False
+        assert bad_res["error"] == "protocol_error"
+    finally:
+        t.join(timeout=2.0)
+        srv.close()
+    assert http.client.HTTPException is not None
+
+
+def test_gate2_r2_invariants_repr_health_semantic_cl_and_project_lock(
+    mock_worker: tuple[str, _MockWorkerState],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base_url, state = mock_worker
+
+    # 1. repr hides token
+    cfg_with_tok = ClaudeMemConfig(
+        enabled=True, worker_url=base_url, project="p1", token="super-secret-tok-99"
+    )
+    assert "super-secret-tok-99" not in repr(cfg_with_tok)
+
+    client = ClaudeMemClient(cfg_with_tok)
+
+    # 2. /api/health rejects 200 OK {"isError": true}, {"ok": false}, and []
+    for bad_health in (b'{"isError": true}', b'{"ok": false}', b"[]"):
+        state.handler = lambda _m, _p, _h, _b, bh=bad_health: (200, {}, bh)
+        h = client.health()
+        assert h["ok"] is False
+
+    # 3. POST /api/context/semantic returns immediately with ZERO fallback on 302 & >1 MiB
+    state.requests.clear()
+    state.handler = lambda _m, _p, _h, _b: (
+        302,
+        {"Location": f"{base_url}/api/search"},
+        b"",
+    )
+    sem_redir = client.semantic_context("semantic query blocked by redirect 302")
+    assert sem_redir["ok"] is False
+    assert sem_redir["error"] == "redirect_blocked"
+    assert [r.path for r in state.requests] == ["/api/context/semantic"]
+
+    state.requests.clear()
+    state.handler = lambda _m, _p, _h, _b: (
+        200,
+        {},
+        json.dumps({"context": "x" * (MAX_RESPONSE_BYTES + 10)}).encode(),
+    )
+    sem_big = client.semantic_context("semantic query blocked by one mib response cap")
+    assert sem_big["ok"] is False
+    assert sem_big["error"] == "response_too_large"
+    assert [r.path for r in state.requests] == ["/api/context/semantic"]
+
+    # 4. Duplicate Content-Length headers rejected via raw socket; 80 leading zeros accepted
+    dup_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    dup_srv.bind(("127.0.0.1", 0))
+    dup_srv.listen(1)
+    dup_port = dup_srv.getsockname()[1]
+
+    def _serve_dup_cl() -> None:
+        conn, _ = dup_srv.accept()
+        with conn:
+            conn.recv(4096)
+            conn.sendall(
+                b"HTTP/1.1 200 OK\r\n"
+                b"Content-Length: 12\r\n"
+                b"Content-Length: 15\r\n"
+                b"Connection: close\r\n\r\n"
+                b'{"ok": true}'
+            )
+
+    dt = threading.Thread(target=_serve_dup_cl, daemon=True)
+    dt.start()
+    try:
+        dup_client = ClaudeMemClient(
+            ClaudeMemConfig(
+                enabled=True, worker_url=f"http://127.0.0.1:{dup_port}", project="p1"
+            )
+        )
+        assert dup_client.health()["error"] == "invalid_content_length"
+    finally:
+        dt.join(timeout=2.0)
+        dup_srv.close()
+
+    padded = json.dumps({"status": "ok", "pad": "x" * 46}).encode()
+    assert len(padded) == 73
+    state.handler = lambda _m, _p, _h, _b: (
+        200,
+        {"Content-Length": ("0" * 80) + "73"},
+        padded,
+    )
+    assert client.health()["ok"] is True
+
+    # 5. get_observations drops missing-id rows; direct ClaudeMemConfig honors CLAUDE_MEM_PROJECT
+    state.handler = lambda _m, _p, _h, _b: (
+        200,
+        {},
+        json.dumps(
+            {
+                "observations": [
+                    {"id": 1, "project": "p1", "text": "keep"},
+                    {"project": "p1", "text": "missing id"},
+                    {"id": "", "project": "p1", "text": "empty id"},
+                    {"id": True, "project": "p1", "text": "bool id"},
+                ]
+            }
+        ).encode(),
+    )
+    batch_res = client.get_observations([1, 2])
+    assert batch_res["ok"] is True
+    assert [r["id"] for r in batch_res["observations"]] == [1]
+
+    monkeypatch.setenv("CLAUDE_MEM_PROJECT", "env-locked-proj")
+    state.requests.clear()
+    direct_mismatch = ClaudeMemClient(
+        ClaudeMemConfig(enabled=True, worker_url=base_url, project="other-proj")
+    ).search("hello")
+    assert direct_mismatch["ok"] is False
+    assert direct_mismatch["error"] == "project_mismatch"
+    assert state.requests == []

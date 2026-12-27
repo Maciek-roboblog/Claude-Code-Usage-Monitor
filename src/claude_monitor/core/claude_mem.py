@@ -18,7 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -30,6 +30,7 @@ DEFAULT_TIMEOUT_SECONDS = 10.0
 DEFAULT_MAX_SCAN_CHARS = 262_144
 DEFAULT_MAX_SCAN_OPS = 1_048_576
 DEFAULT_MAX_SCRUB_PASSES = 8
+MAX_METADATA_DEPTH = 32
 SEMANTIC_MIN_QUERY_CHARS = 20
 
 LOCAL_MCP_COMMAND: tuple[str, ...] = ("npx", "-y", "claude-mem@17.18.1", "mcp")
@@ -103,7 +104,7 @@ class ClaudeMemConfig:
     enabled: bool = False
     worker_url: str = DEFAULT_WORKER_URL
     project: str = ""
-    token: str = ""
+    token: str = field(default="", repr=False)
     allow_save: bool = False
     allow_remote: bool = False
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
@@ -169,13 +170,15 @@ def validate_project(project: str | None) -> str | None:
 
 
 def is_loopback_host(hostname: str | None) -> bool:
-    """Return True only for explicit loopback hosts (no decimal/hex/octal tricks)."""
+    """Return True only for explicit loopback hosts (no decimal/hex/octal/escaped tricks)."""
     if not hostname:
         return False
     host = hostname.strip().lower()
     if host.startswith("[") and host.endswith("]"):
         host = host[1:-1]
-    host = host.split("%", 1)[0].rstrip(".")
+    if "%" in host:
+        return False
+    host = host.rstrip(".")
     if host == "localhost":
         return True
     try:
@@ -215,6 +218,7 @@ def validate_worker_url(
         or bool(parsed.fragment)
         or not parsed.netloc
         or not parsed.hostname
+        or "%" in parsed.netloc
     )
     if invalid_parts:
         err = "invalid_worker_url"
@@ -588,6 +592,40 @@ def _scrub_and_redact_text(
     return redact_secrets(res.text), res
 
 
+_NUMERIC_TOKEN_KEYS = frozenset(
+    {
+        "total_tokens",
+        "input_tokens",
+        "output_tokens",
+        "cache_creation_tokens",
+        "cache_read_tokens",
+    }
+)
+
+
+def _redact_metadata_detailed(
+    metadata: Mapping[str, Any] | None,
+    *,
+    max_scan_chars: int = DEFAULT_MAX_SCAN_CHARS,
+    max_scan_ops: int = DEFAULT_MAX_SCAN_OPS,
+    max_passes: int = DEFAULT_MAX_SCRUB_PASSES,
+) -> tuple[dict[str, Any], bool, bool]:
+    """Scrub ``<private>`` tags and redact secrets across metadata keys & values.
+
+    Returns ``(sanitized_dict, truncated, pass_exhausted)``.
+    """
+    if metadata is None:
+        return {}, False, False
+    budget = [max_scan_chars, max_scan_ops]
+    return _sanitize_mapping(
+        metadata,
+        budget=budget,
+        max_passes=max_passes,
+        depth=0,
+        active_ids=set(),
+    )
+
+
 def redact_metadata(
     metadata: Mapping[str, Any] | None,
     *,
@@ -598,16 +636,15 @@ def redact_metadata(
     """Scrub ``<private>`` tags and redact secrets across metadata keys & values.
 
     Returns ``(sanitized_dict, aborted)`` where ``aborted`` is True if any field
-    hits the scan cap or pass exhaustion.
+    hits the scan cap, pass exhaustion, depth limit, or cycle guard.
     """
-    if metadata is None:
-        return {}, False
-    budget = [max_scan_chars, max_scan_ops]
-    return _sanitize_mapping(
+    clean, truncated, pass_exhausted = _redact_metadata_detailed(
         metadata,
-        budget=budget,
+        max_scan_chars=max_scan_chars,
+        max_scan_ops=max_scan_ops,
         max_passes=max_passes,
     )
+    return clean, (truncated or pass_exhausted)
 
 
 def _sanitize_value(
@@ -615,7 +652,9 @@ def _sanitize_value(
     *,
     budget: list[int],
     max_passes: int,
-) -> tuple[Any, bool]:
+    depth: int,
+    active_ids: set[int],
+) -> tuple[Any, bool, bool]:
     if isinstance(value, str):
         cleaned, res = _scrub_and_redact_text(
             value,
@@ -625,24 +664,46 @@ def _sanitize_value(
         )
         budget[0] -= len(value)
         budget[1] -= res.ops_used
-        if res.truncated or res.pass_exhausted or budget[0] < 0 or budget[1] < 0:
-            return "", True
-        return cleaned, False
+        if res.pass_exhausted:
+            return "", False, True
+        if res.truncated or budget[0] < 0 or budget[1] < 0:
+            return "", True, False
+        return cleaned, False, False
     if isinstance(value, Mapping):
-        return _sanitize_mapping(value, budget=budget, max_passes=max_passes)
+        return _sanitize_mapping(
+            value,
+            budget=budget,
+            max_passes=max_passes,
+            depth=depth + 1,
+            active_ids=active_ids,
+        )
     if isinstance(value, (list, tuple)):
-        items: list[Any] = []
-        for elem in value:
-            sanitized, aborted = _sanitize_value(
-                elem,
-                budget=budget,
-                max_passes=max_passes,
-            )
-            if aborted:
-                return [], True
-            items.append(sanitized)
-        return items, False
-    return value, False
+        if depth >= MAX_METADATA_DEPTH:
+            return [], True, False
+        obj_id = id(value)
+        if obj_id in active_ids:
+            return [], True, False
+        active_ids.add(obj_id)
+        try:
+            items: list[Any] = []
+            for elem in value:
+                budget[1] -= 1
+                if budget[1] < 0:
+                    return [], True, False
+                sanitized, truncated, pass_exhausted = _sanitize_value(
+                    elem,
+                    budget=budget,
+                    max_passes=max_passes,
+                    depth=depth + 1,
+                    active_ids=active_ids,
+                )
+                if truncated or pass_exhausted:
+                    return [], truncated, pass_exhausted
+                items.append(sanitized)
+            return items, False, False
+        finally:
+            active_ids.discard(obj_id)
+    return value, False, False
 
 
 def _sanitize_mapping(
@@ -650,37 +711,54 @@ def _sanitize_mapping(
     *,
     budget: list[int],
     max_passes: int,
-) -> tuple[dict[str, Any], bool]:
-    out: dict[str, Any] = {}
-    for raw_key, val in mapping.items():
-        key_str = str(raw_key)
-        clean_key, key_res = _scrub_and_redact_text(
-            key_str,
-            max_scan_chars=budget[0],
-            max_scan_ops=budget[1],
-            max_passes=max_passes,
-        )
-        budget[0] -= len(key_str)
-        budget[1] -= key_res.ops_used
-        if (
-            key_res.truncated
-            or key_res.pass_exhausted
-            or budget[0] < 0
-            or budget[1] < 0
-        ):
-            return {}, True
-        if _SENSITIVE_KEY_RE.search(key_str) or _SENSITIVE_KEY_RE.search(clean_key):
-            out[clean_key or "[REDACTED_KEY]"] = "[REDACTED]"
-            continue
-        clean_val, aborted = _sanitize_value(
-            val,
-            budget=budget,
-            max_passes=max_passes,
-        )
-        if aborted:
-            return {}, True
-        out[clean_key] = clean_val
-    return out, False
+    depth: int,
+    active_ids: set[int],
+) -> tuple[dict[str, Any], bool, bool]:
+    if depth >= MAX_METADATA_DEPTH:
+        return {}, True, False
+    obj_id = id(mapping)
+    if obj_id in active_ids:
+        return {}, True, False
+    active_ids.add(obj_id)
+    try:
+        out: dict[str, Any] = {}
+        for raw_key, val in mapping.items():
+            key_str = str(raw_key)
+            clean_key, key_res = _scrub_and_redact_text(
+                key_str,
+                max_scan_chars=budget[0],
+                max_scan_ops=budget[1],
+                max_passes=max_passes,
+            )
+            budget[0] -= len(key_str)
+            budget[1] -= key_res.ops_used
+            if key_res.pass_exhausted:
+                return {}, False, True
+            if key_res.truncated or budget[0] < 0 or budget[1] < 0:
+                return {}, True, False
+            is_numeric_usage_metric = (
+                clean_key in _NUMERIC_TOKEN_KEYS
+                and isinstance(val, (int, float))
+                and not isinstance(val, bool)
+            )
+            if not is_numeric_usage_metric and (
+                _SENSITIVE_KEY_RE.search(key_str) or _SENSITIVE_KEY_RE.search(clean_key)
+            ):
+                out[clean_key or "[REDACTED_KEY]"] = "[REDACTED]"
+                continue
+            clean_val, val_truncated, val_pass_exhausted = _sanitize_value(
+                val,
+                budget=budget,
+                max_passes=max_passes,
+                depth=depth + 1,
+                active_ids=active_ids,
+            )
+            if val_truncated or val_pass_exhausted:
+                return {}, val_truncated, val_pass_exhausted
+            out[clean_key] = clean_val
+        return out, False, False
+    finally:
+        active_ids.discard(obj_id)
 
 
 def filter_project_rows(
@@ -726,11 +804,55 @@ def _extract_observation_ids(text: str) -> list[int]:
         match = _TABLE_OBS_ID_RE.match(line) or _STRUCTURAL_OBS_ID_RE.match(line)
         if not match:
             continue
-        obs_id = int(match.group(1))
+        raw_digits = match.group(1)
+        if not raw_digits or len(raw_digits) > 20:
+            continue
+        try:
+            obs_id = int(raw_digits)
+        except ValueError:
+            continue
         if obs_id > 0 and obs_id not in seen:
             seen.add(obs_id)
             ids.append(obs_id)
     return ids
+
+
+def _is_payload_refusal(payload: Any) -> bool:
+    return isinstance(payload, Mapping) and (
+        payload.get("isError") is True
+        or payload.get("ok") is False
+        or payload.get("success") is False
+    )
+
+
+def _has_valid_row_id(row: Mapping[str, Any]) -> bool:
+    raw = row.get("id") if row.get("id") is not None else row.get("obs_id")
+    if isinstance(raw, bool) or raw is None:
+        return False
+    if isinstance(raw, int):
+        return raw > 0
+    if isinstance(raw, str):
+        return bool(raw.strip())
+    return False
+
+
+_SEMANTIC_NO_FALLBACK_ERRORS = frozenset(
+    {
+        "disabled",
+        "invalid_token",
+        "invalid_worker_url",
+        "remote_worker_disallowed",
+        "remote_https_required",
+        "redirect_blocked",
+        "response_too_large",
+        "invalid_content_length",
+        "invalid_json",
+        "truncated_response",
+        "protocol_error",
+        "http_401",
+        "http_403",
+    }
+)
 
 
 def _extract_row_obs_id(row: Mapping[str, Any]) -> int | None:
@@ -883,6 +1005,18 @@ class ClaudeMemClient:
                 return None, "project_mismatch"
             return self.config.locked_project, None
 
+        env_raw = os.environ.get("CLAUDE_MEM_PROJECT")
+        if env_raw is not None:
+            valid_env = validate_project(env_raw)
+            if valid_env is None:
+                return None, "invalid_project"
+            cfg_proj = self.config.project.strip()
+            if cfg_proj and cfg_proj != valid_env:
+                return None, "project_mismatch"
+            if caller_project is not None and caller_project.strip() != valid_env:
+                return None, "project_mismatch"
+            return valid_env, None
+
         configured = validate_project(self.config.project)
         if configured is None:
             return None, "invalid_project"
@@ -971,21 +1105,25 @@ class ClaudeMemClient:
             return {"ok": False, "offline": False, "error": "truncated_response"}
         except (urllib.error.URLError, TimeoutError, OSError):
             return {"ok": False, "offline": True, "error": "worker_offline"}
+        except http.client.HTTPException:
+            return {"ok": False, "offline": False, "error": "protocol_error"}
 
     def _parse_content_length(self, resp: Any) -> tuple[int | None, str | None]:
-        raw_cl = (
-            resp.headers.get("Content-Length")
-            if getattr(resp, "headers", None)
-            else None
-        )
-        if raw_cl is None:
+        headers = getattr(resp, "headers", None)
+        if headers is None:
             return None, None
-        cleaned = str(raw_cl).strip()
-        if (
-            not cleaned
-            or len(cleaned) > 64
-            or not (cleaned.isascii() and cleaned.isdigit())
-        ):
+        get_all = getattr(headers, "get_all", None)
+        if callable(get_all):
+            raw_values = list(get_all("Content-Length") or [])
+        else:
+            single = headers.get("Content-Length")
+            raw_values = [single] if single is not None else []
+        if len(raw_values) > 1:
+            return None, "invalid_content_length"
+        if not raw_values or raw_values[0] is None:
+            return None, None
+        cleaned = str(raw_values[0]).strip()
+        if not cleaned or not (cleaned.isascii() and cleaned.isdigit()):
             return None, "invalid_content_length"
         normalized = cleaned.lstrip("0") or "0"
         if len(normalized) > 20:
@@ -1038,12 +1176,27 @@ class ClaudeMemClient:
         res = self._request_json("GET", "/api/health", include_auth=False)
         if not res["ok"]:
             return res
-        data = res["data"] if isinstance(res["data"], Mapping) else {}
+        payload = res["data"]
+        if not isinstance(payload, Mapping):
+            return {
+                "ok": False,
+                "offline": False,
+                "status": res["status"],
+                "error": "malformed_response",
+            }
+        if _is_payload_refusal(payload):
+            return {
+                "ok": False,
+                "offline": False,
+                "status": res["status"],
+                "is_error": True,
+                "error": "health_error",
+            }
         return {
             "ok": True,
             "offline": False,
             "status": res["status"],
-            "health": dict(data),
+            "health": dict(payload),
         }
 
     def search(
@@ -1086,7 +1239,7 @@ class ClaudeMemClient:
             return {**res, "observations": []}
 
         payload = res["data"]
-        if isinstance(payload, Mapping) and payload.get("isError") is True:
+        if _is_payload_refusal(payload):
             return {
                 "ok": False,
                 "offline": False,
@@ -1172,13 +1325,7 @@ class ClaudeMemClient:
             include_auth=True,
         )
         if not res["ok"]:
-            if res.get("error") in {
-                "disabled",
-                "invalid_token",
-                "invalid_worker_url",
-                "remote_worker_disallowed",
-                "remote_https_required",
-            }:
+            if res.get("error") in _SEMANTIC_NO_FALLBACK_ERRORS:
                 return {
                     **res,
                     "context": "",
@@ -1202,7 +1349,7 @@ class ClaudeMemClient:
             }
 
         payload = res["data"]
-        if not isinstance(payload, Mapping) or payload.get("isError") is True:
+        if not isinstance(payload, Mapping) or _is_payload_refusal(payload):
             fallback = self.search(trimmed, limit=limit, project=eff_project)
             obs_ids = [
                 oid
@@ -1231,9 +1378,11 @@ class ClaudeMemClient:
             else []
         )
         extracted_ids = _extract_observation_ids(context_text)
+        seen_ids = set(extracted_ids)
         for row in rows:
             row_id = _extract_row_obs_id(row)
-            if row_id is not None and row_id not in extracted_ids:
+            if row_id is not None and row_id not in seen_ids:
+                seen_ids.add(row_id)
                 extracted_ids.append(row_id)
 
         return {
@@ -1253,6 +1402,7 @@ class ClaudeMemClient:
     ) -> tuple[list[dict[str, Any]], list[int]]:
         rows: list[dict[str, Any]] = []
         obs_ids: list[int] = []
+        seen_ids: set[int] = set()
         if isinstance(payload, str):
             return rows, _extract_observation_ids(payload)
         if not isinstance(payload, Mapping):
@@ -1263,11 +1413,13 @@ class ClaudeMemClient:
             rows = filter_project_rows(raw_obs, eff_project)
             for row in rows:
                 row_id = _extract_row_obs_id(row)
-                if row_id is not None and row_id not in obs_ids:
+                if row_id is not None and row_id not in seen_ids:
+                    seen_ids.add(row_id)
                     obs_ids.append(row_id)
         for text_chunk in _iter_timeline_texts(payload):
             for oid in _extract_observation_ids(text_chunk):
-                if oid not in obs_ids:
+                if oid not in seen_ids:
+                    seen_ids.add(oid)
                     obs_ids.append(oid)
         return rows, obs_ids
 
@@ -1318,7 +1470,7 @@ class ClaudeMemClient:
             return {**res, "observations": [], "observation_ids": []}
 
         payload = res["data"]
-        if isinstance(payload, Mapping) and payload.get("isError") is True:
+        if _is_payload_refusal(payload):
             return {
                 "ok": False,
                 "offline": False,
@@ -1369,7 +1521,7 @@ class ClaudeMemClient:
             return {**res, "observations": []}
 
         payload = res["data"]
-        if isinstance(payload, Mapping) and payload.get("isError") is True:
+        if _is_payload_refusal(payload):
             return {
                 "ok": False,
                 "offline": False,
@@ -1389,7 +1541,11 @@ class ClaudeMemClient:
             if isinstance(candidate, list):
                 raw_rows = candidate
 
-        rows = filter_project_rows(raw_rows, eff_project)
+        rows = [
+            row
+            for row in filter_project_rows(raw_rows, eff_project)
+            if _has_valid_row_id(row)
+        ]
         return {
             "ok": True,
             "offline": False,
@@ -1434,26 +1590,38 @@ class ClaudeMemClient:
             max_scan_ops=self.config.max_scan_ops,
             max_passes=self.config.max_scrub_passes,
         )
-        clean_meta, meta_aborted = redact_metadata(
+        clean_obs_type, obs_type_res = _scrub_and_redact_text(
+            obs_type or "",
+            max_scan_chars=self.config.max_scan_chars,
+            max_scan_ops=self.config.max_scan_ops,
+            max_passes=self.config.max_scrub_passes,
+        )
+        clean_meta, meta_truncated, meta_pass_exhausted = _redact_metadata_detailed(
             metadata,
             max_scan_chars=self.config.max_scan_chars,
             max_scan_ops=self.config.max_scan_ops,
             max_passes=self.config.max_scrub_passes,
         )
-        if title_res.truncated or title_res.pass_exhausted or meta_aborted:
+        any_truncated = title_res.truncated or obs_type_res.truncated or meta_truncated
+        any_pass_exhausted = (
+            title_res.pass_exhausted
+            or obs_type_res.pass_exhausted
+            or meta_pass_exhausted
+        )
+        if any_truncated or any_pass_exhausted:
             return None, {
                 "ok": False,
                 "saved": False,
                 "offline": False,
-                "truncated": title_res.truncated or meta_aborted,
-                "pass_exhausted": title_res.pass_exhausted,
+                "truncated": any_truncated,
+                "pass_exhausted": any_pass_exhausted,
                 "error": "private_scan_refused",
             }
 
         body: dict[str, Any] = {
             "text": clean_text.strip(),
             "title": clean_title.strip(),
-            "type": obs_type.strip() or "discovery",
+            "type": clean_obs_type.strip() or "discovery",
             "project": eff_project,
         }
         if clean_meta:
@@ -1553,8 +1721,18 @@ class ClaudeMemClient:
                 depth_after=depth_after,
                 project=project,
             )
-            if tl.get("ok"):
-                ids = list(tl.get("observation_ids", []))
+            if not tl.get("ok"):
+                sem_obs = sem.get("observations", [])
+                sem_ctx = sem.get("context", "")
+                return {
+                    "ok": False,
+                    "partial": bool(sem_obs or sem_ctx),
+                    "offline": bool(tl.get("offline")),
+                    "error": tl.get("error") or "timeline_failed",
+                    "context": sem_ctx,
+                    "observations": sem_obs,
+                }
+            ids = list(tl.get("observation_ids", []))
 
         if not ids:
             return {
@@ -1583,6 +1761,15 @@ class ClaudeMemClient:
         project: str | None = None,
     ) -> dict[str, Any]:
         """Opt-in helper to save a sanitized Claude usage-block snapshot."""
+        if not self.config.enabled:
+            return {"ok": False, "saved": False, "offline": False, "error": "disabled"}
+        if not self.config.allow_save:
+            return {
+                "ok": False,
+                "saved": False,
+                "offline": False,
+                "error": "save_disabled",
+            }
         title, text, metadata = format_usage_observation(
             block,
             plan=plan,
