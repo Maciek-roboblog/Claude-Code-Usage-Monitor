@@ -343,5 +343,6 @@ def read_api_limits(
         _write_cache(path, limits, now)
     except OSError as exc:
         logger.debug("Failed to write experimental API cache: %s", exc)
-    logger.debug("Experimental API limits captured and cached at %s", path)
+    else:
+        logger.debug("Experimental API limits captured and cached at %s", path)
     return limits
