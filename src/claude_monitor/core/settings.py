@@ -232,7 +232,12 @@ class Settings(BaseSettings):
 
     api: bool = Field(
         default=False,
-        description="Enable the experimental Anthropic OAuth usage API",
+        description=(
+            "Enable the experimental Anthropic OAuth usage API: fills the "
+            "five-hour/seven-day limit percentages when no fresh official "
+            "statusline limits exist (token from CLAUDE_CODE_OAUTH_TOKEN, "
+            "~/.claude/.credentials.json, or macOS Keychain)"
+        ),
     )
 
     api_cache_file: Optional[str] = Field(

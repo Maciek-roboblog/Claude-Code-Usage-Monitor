@@ -191,7 +191,7 @@ claude-monitor --help
 | --write-state | flag | False | Write the snapshot to a state file for external tools |
 | --state-file | path | None | State file path for --write-state |
 | --statusline | flag | False | Run as a Claude Code statusline hook and capture official rate_limits |
-| --api | flag | False | Enable the opt-in experimental Anthropic OAuth usage API |
+| --api | flag | False | Enable the opt-in experimental Anthropic OAuth usage API (fills the five-hour/seven-day limit percentages when no fresh official statusline limits exist; token from `CLAUDE_CODE_OAUTH_TOKEN`, `~/.claude/.credentials.json`, or macOS Keychain) |
 | --data-paths | list | [] | Claude data directories to scan; repeat or comma-separate values |
 | --warehouse | flag | False | Persist usage entries to the opt-in local warehouse |
 | --warehouse-file | path | None | Usage warehouse file path |

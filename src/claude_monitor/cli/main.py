@@ -181,6 +181,9 @@ def _read_optional_api_limits(
     if not getattr(args, "api", False):
         return None
     if _has_fresh_limit_percentage(official):
+        logging.getLogger(__name__).debug(
+            "--api skipped: fresh official statusline limits are available"
+        )
         return None
 
     cache_file = getattr(args, "api_cache_file", None)

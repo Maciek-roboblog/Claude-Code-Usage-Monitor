@@ -3,6 +3,7 @@
 import argparse
 import importlib
 import json
+import logging
 from pathlib import Path
 from typing import Any, Optional
 from unittest.mock import patch
@@ -249,6 +250,34 @@ def test_once_fresh_official_skips_experimental_api(
     assert doc["confidence"] == "official"
     assert doc["limits"]["five_hour"]["confidence"] == "official"
     assert doc["limits"]["five_hour"]["used_percentage"] == 12.0
+
+
+def test_once_api_skip_logs_debug_when_official_fresh(
+    tmp_path: Path, capsys: pytest.CaptureFixture, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The --api skip decision is visible at DEBUG so --api is diagnosable."""
+    args = _args("json")
+    args.api = True
+    args.api_cache_file = str(tmp_path / "api.json")
+    args.api_ttl_seconds = 180
+    official = {
+        "five_hour": {"used_percentage": 12.0, "resets_at_epoch": 1782579600},
+        "seven_day": None,
+        "captured_at_epoch": 1782570000,
+        "stale": False,
+    }
+
+    with (
+        caplog.at_level(logging.DEBUG, logger="claude_monitor.cli.main"),
+        patch.object(cli_main, "read_api_limits", create=True),
+    ):
+        rc = _run(args, _payload(total=1000), official=official)
+
+    capsys.readouterr()
+    assert rc == 0
+    assert "--api skipped: fresh official statusline limits are available" in (
+        caplog.text
+    )
 
 
 def test_once_uses_all_discovered_data_paths(capsys: pytest.CaptureFixture) -> None:

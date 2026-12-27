@@ -1,12 +1,19 @@
 """Tests for the opt-in experimental Anthropic OAuth usage API reader."""
 
 import json
+import logging
+import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from claude_monitor.output.api_usage import API_TTL_SECONDS, read_api_limits
+from claude_monitor.output import api_usage
+from claude_monitor.output.api_usage import (
+    API_TTL_SECONDS,
+    read_api_limits,
+    read_oauth_token,
+)
 
 
 class _Response:
@@ -180,3 +187,146 @@ def test_retry_after_blocks_fetch_and_marks_old_cache_stale(tmp_path: Path) -> N
     assert out["stale"] is True
     assert out["five_hour"]["used_percentage"] is None
     assert out["five_hour"]["resets_at_epoch"] == 1300
+
+
+def test_read_oauth_token_uses_macos_keychain_when_file_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
+    monkeypatch.setattr(api_usage.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(api_usage.sys, "platform", "darwin")
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        calls.append(cmd)
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            stdout=json.dumps({"claudeAiOauth": {"accessToken": "keychain-tok"}}),
+        )
+
+    monkeypatch.setattr(api_usage.subprocess, "run", fake_run)
+
+    assert read_oauth_token() == "keychain-tok"
+    assert calls == [
+        [
+            "security",
+            "find-generic-password",
+            "-s",
+            "Claude Code-credentials",
+            "-w",
+        ]
+    ]
+
+
+def test_read_oauth_token_keychain_failures_return_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
+    monkeypatch.setattr(api_usage.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(api_usage.sys, "platform", "darwin")
+
+    monkeypatch.setattr(
+        api_usage.subprocess,
+        "run",
+        lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 44, stdout=""),
+    )
+    assert read_oauth_token() is None
+
+    def raise_timeout(*args: Any, **kwargs: Any) -> Any:
+        raise subprocess.TimeoutExpired("security", 5)
+
+    monkeypatch.setattr(api_usage.subprocess, "run", raise_timeout)
+    assert read_oauth_token() is None
+
+    monkeypatch.setattr(
+        api_usage.subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(
+            args[0], 0, stdout="{not json"
+        ),
+    )
+    assert read_oauth_token() is None
+
+    def raise_decode_error(*args: Any, **kwargs: Any) -> Any:
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+    monkeypatch.setattr(api_usage.subprocess, "run", raise_decode_error)
+    assert read_oauth_token() is None
+
+
+def test_read_oauth_token_skips_keychain_off_macos(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
+    monkeypatch.setattr(api_usage.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(api_usage.sys, "platform", "linux")
+    called: list[Any] = []
+
+    def fake_run(*args: Any, **kwargs: Any) -> Any:
+        called.append(args)
+        raise AssertionError("keychain must not be consulted off macOS")
+
+    monkeypatch.setattr(api_usage.subprocess, "run", fake_run)
+
+    assert read_oauth_token() is None
+    assert called == []
+
+
+def test_read_oauth_token_explicit_path_does_not_use_keychain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
+    monkeypatch.setattr(api_usage.sys, "platform", "darwin")
+    called: list[Any] = []
+
+    def fake_run(*args: Any, **kwargs: Any) -> Any:
+        called.append(args)
+        raise AssertionError("explicit credentials path must be authoritative")
+
+    monkeypatch.setattr(api_usage.subprocess, "run", fake_run)
+
+    assert read_oauth_token(tmp_path / "missing.json") is None
+    assert called == []
+
+
+def test_read_oauth_token_reads_credentials_file_before_keychain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
+    creds = tmp_path / ".claude" / ".credentials.json"
+    creds.parent.mkdir(parents=True)
+    creds.write_text(json.dumps({"accessToken": "file-tok"}))
+    monkeypatch.setattr(api_usage.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(api_usage.sys, "platform", "darwin")
+    monkeypatch.setattr(
+        api_usage.subprocess,
+        "run",
+        lambda *args, **kwargs: pytest.fail("keychain should not be needed"),
+    )
+
+    assert read_oauth_token() == "file-tok"
+
+
+def test_read_api_limits_logs_debug_when_no_token(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
+    monkeypatch.setattr(api_usage.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(api_usage.sys, "platform", "linux")
+    opener = _Opener({})
+
+    with caplog.at_level(logging.DEBUG, logger="claude_monitor.output.api_usage"):
+        out = read_api_limits(
+            enabled=True,
+            cache_path=tmp_path / "api.json",
+            now_epoch=1000,
+            opener=opener,
+        )
+
+    assert out is None
+    assert opener.requests == []
+    assert "No OAuth token found for --api" in caplog.text
+    assert "macOS Keychain" not in caplog.text
