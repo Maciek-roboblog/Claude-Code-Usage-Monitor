@@ -12,6 +12,8 @@ import json
 import logging
 import math
 import os
+import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -26,6 +28,8 @@ API_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 API_TTL_SECONDS = 180
 API_KIND = "anthropic_oauth_usage_api"
 _BETA_HEADER = "oauth-2025-04-20"
+_KEYCHAIN_SERVICE = "Claude Code-credentials"
+_KEYCHAIN_TIMEOUT_SECONDS = 5
 
 
 def default_api_cache_path() -> Path:
@@ -179,18 +183,64 @@ def _token_from_payload(payload: Any) -> Optional[str]:
     return None
 
 
+def _read_keychain_credentials() -> Optional[Any]:
+    """Return Claude's macOS Keychain credentials JSON, or None when unavailable."""
+    try:
+        result = subprocess.run(
+            [
+                "security",
+                "find-generic-password",
+                "-s",
+                _KEYCHAIN_SERVICE,
+                "-w",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=_KEYCHAIN_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.debug("Could not read OAuth credentials from macOS Keychain: %s", exc)
+        return None
+    if result.returncode != 0 or not result.stdout.strip():
+        logger.debug(
+            "macOS Keychain lookup for %s failed (exit %s)",
+            _KEYCHAIN_SERVICE,
+            result.returncode,
+        )
+        return None
+    try:
+        return json.loads(result.stdout)
+    except ValueError as exc:
+        logger.debug("macOS Keychain credentials payload is not JSON: %s", exc)
+        return None
+
+
 def read_oauth_token(credentials_path: Optional[Path] = None) -> Optional[str]:
-    """Return an OAuth access token from env or Claude's credentials file."""
+    """Return an OAuth access token from env, Claude's file, or macOS Keychain."""
     token = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")
     if token:
         return token
 
-    path = credentials_path or (Path.home() / ".claude" / ".credentials.json")
+    if credentials_path is not None:
+        try:
+            payload = json.loads(credentials_path.read_text())
+        except (OSError, ValueError):
+            return None
+        return _token_from_payload(payload)
+
+    path = Path.home() / ".claude" / ".credentials.json"
     try:
         payload = json.loads(path.read_text())
     except (OSError, ValueError):
-        return None
-    return _token_from_payload(payload)
+        payload = None
+    token = _token_from_payload(payload)
+    if token:
+        return token
+
+    if sys.platform == "darwin":
+        return _token_from_payload(_read_keychain_credentials())
+    return None
 
 
 def _retry_after_epoch(value: Optional[str], now_epoch: int) -> Optional[int]:
@@ -231,15 +281,23 @@ def read_api_limits(
 
     retry_after = _finite_int((cache or {}).get("retry_after_epoch"))
     if retry_after is not None and now < retry_after:
+        logger.debug("Experimental API retry window active until %s", retry_after)
         return _cached_limits(cache, now, ttl_seconds)
 
     if _cache_is_fresh(cache, now, ttl_seconds):
+        logger.debug("Using fresh experimental API cache at %s", path)
         return _cached_limits(cache, now, ttl_seconds)
 
     token = read_oauth_token(credentials_path)
     if not token:
+        logger.debug(
+            "No OAuth token found for --api (CLAUDE_CODE_OAUTH_TOKEN, %s, or macOS "
+            "Keychain); skipping experimental API request",
+            credentials_path or (Path.home() / ".claude" / ".credentials.json"),
+        )
         return _cached_limits(cache, now, ttl_seconds)
 
+    logger.debug("Requesting experimental OAuth usage API from %s", API_USAGE_URL)
     user_agent = f"claude-code/{os.environ.get('CLAUDE_CODE_VERSION', 'unknown')}"
     request = urllib.request.Request(
         API_USAGE_URL,
@@ -266,6 +324,9 @@ def read_api_limits(
                 logger.debug(
                     "Failed to write experimental API retry cache: %s", write_error
                 )
+            logger.debug(
+                "Experimental API rate limited (HTTP 429); retry after %s", retry_epoch
+            )
             return limits
         logger.debug("Experimental API request failed with HTTP %s", exc.code)
         return _cached_limits(cache, now, ttl_seconds)
@@ -274,6 +335,7 @@ def read_api_limits(
         return _cached_limits(cache, now, ttl_seconds)
 
     if not isinstance(payload, dict):
+        logger.debug("Experimental API returned a non-object payload; ignoring it")
         return _cached_limits(cache, now, ttl_seconds)
 
     limits = _normalize(payload, captured_at_epoch=now, now_epoch=now)
@@ -281,4 +343,5 @@ def read_api_limits(
         _write_cache(path, limits, now)
     except OSError as exc:
         logger.debug("Failed to write experimental API cache: %s", exc)
+    logger.debug("Experimental API limits captured and cached at %s", path)
     return limits
