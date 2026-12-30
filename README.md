@@ -1236,6 +1236,7 @@ claude-monitor --once --output json
 - [ccx](https://github.com/aaronwong1999/ccx): macOS menu bar app that reads the
   state file and, when the 5-hour window is nearly or fully used, offers to
   continue the same Claude Code task in Codex with its full context.
+- [Jarbird](https://jarbird.com): OpenRouter-compatible Claude router. Claude Code can route natively with `ANTHROPIC_BASE_URL=https://jarbird.com/anthropic` for cache-aware routing, and `X-Jarbird-ZDR: true` pins sensitive calls to OpenRouter.
 - Native menu bar and system tray apps are welcome as separate companion
   projects that consume the state file; they are not bundled into this Python
   package.
