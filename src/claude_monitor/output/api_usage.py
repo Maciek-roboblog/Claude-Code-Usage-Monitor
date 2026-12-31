@@ -62,7 +62,8 @@ def _utilization_to_pct(value: Any) -> Optional[float]:
         return None
     if not math.isfinite(value) or value < 0:
         return None
-    pct = float(value) * 100 if value <= 1 else float(value)
+    # The endpoint already reports a percentage (0-100), so 1.0 means 1% used.
+    pct = float(value)
     if pct > 100:
         return 100.0 if pct <= 101 else None
     return round(pct, 1)

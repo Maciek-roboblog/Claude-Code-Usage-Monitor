@@ -114,11 +114,11 @@ def test_read_api_limits_normalizes_response_and_writes_cache(
     opener = _Opener(
         {
             "five_hour": {
-                "utilization": 0.42,
+                "utilization": 42.0,
                 "resets_at": "2026-06-27T17:00:00Z",
             },
             "seven_day": {
-                "utilization": 0.91,
+                "utilization": 91.0,
                 "resets_at": "2026-07-04T17:00:00Z",
             },
         }
@@ -151,6 +151,30 @@ def test_read_api_limits_normalizes_response_and_writes_cache(
     cached = json.loads(cache.read_text())
     assert cached["captured_at_epoch"] == 2000
     assert cached["limits"] == out
+
+
+@pytest.mark.parametrize("utilization", [0.0, 0.5, 1.0, 2.0, 100.0])
+def test_read_api_limits_treats_utilization_as_percentage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, utilization: float
+) -> None:
+    cache = tmp_path / "api.json"
+    window = {"utilization": utilization, "resets_at": "2026-06-27T17:00:00Z"}
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "test-token")
+
+    fetched = read_api_limits(
+        enabled=True,
+        cache_path=cache,
+        now_epoch=2000,
+        opener=_Opener({"five_hour": window, "seven_day": window}),
+    )
+    cached = read_api_limits(
+        enabled=True, cache_path=cache, now_epoch=2001, opener=_Opener({})
+    )
+
+    for out in (fetched, cached):
+        assert out is not None
+        assert out["five_hour"]["used_percentage"] == utilization
+        assert out["seven_day"]["used_percentage"] == utilization
 
 
 def test_retry_after_blocks_fetch_and_marks_old_cache_stale(tmp_path: Path) -> None:
