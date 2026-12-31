@@ -3,6 +3,8 @@
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Union
 
+import pytest
+
 from claude_monitor.core.models import SessionBlock, TokenCounts, UsageEntry
 from claude_monitor.data.analyzer import SessionAnalyzer
 
@@ -338,6 +340,59 @@ class TestSessionAnalyzer:
         if result is not None:
             assert "type" in result
             assert "message" in result
+
+    @pytest.mark.parametrize(
+        ("content", "expected_type"),
+        [
+            ("Rate limit exceeded. Try again later.", "system_limit"),
+            ("You are being rate-limited.", "system_limit"),
+            ("API Error: 429 rate_limit_error", "system_limit"),
+            ("Usage limits reached", "system_limit"),
+            ("Opus limit reached, wait 30 minutes", "opus_limit"),
+        ],
+    )
+    def test_detect_system_limit_notice(self, content: str, expected_type: str) -> None:
+        """System notices about limits are detected."""
+        limits = SessionAnalyzer().detect_limits(
+            [
+                {
+                    "type": "system",
+                    "timestamp": "2024-01-01T12:00:00Z",
+                    "content": content,
+                }
+            ]
+        )
+
+        assert [limit["type"] for limit in limits] == [expected_type]
+
+    @pytest.mark.parametrize(
+        ("subtype", "content"),
+        [
+            ("informational", "Generated a migration for the new schema"),
+            ("informational", "Unlimited retries with a custom delimiter"),
+            ("away_summary", "Added rate limiting to the API, tests pass."),
+            (
+                "local_command",
+                "<local-command-stdout>No limit set</local-command-stdout>",
+            ),
+        ],
+    )
+    def test_ignore_system_messages_that_are_not_limit_notices(
+        self, subtype: str, content: str
+    ) -> None:
+        """Ordinary system entries must not be reported as a reached limit."""
+        limits = SessionAnalyzer().detect_limits(
+            [
+                {
+                    "type": "system",
+                    "subtype": subtype,
+                    "timestamp": "2024-01-01T12:00:00Z",
+                    "content": content,
+                }
+            ]
+        )
+
+        assert limits == []
 
     def test_is_opus_limit(self) -> None:
         """Test _is_opus_limit detection."""

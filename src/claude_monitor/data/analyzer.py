@@ -18,6 +18,12 @@ from claude_monitor.utils.time_utils import TimezoneHandler
 
 logger = logging.getLogger(__name__)
 
+# System entries whose text is conversation or command output, not a notice from
+# Claude Code, so a mention of limits in them says nothing about the account.
+_NON_NOTICE_SUBTYPES = frozenset({"away_summary", "local_command"})
+# Letter lookarounds instead of \b, so that "rate_limit_error" still matches.
+_LIMIT_WORD_RE = re.compile(r"(?<![a-z])limit(?:s|ed|ing)?(?![a-z])", re.IGNORECASE)
+
 
 class SessionAnalyzer:
     """Creates session blocks and detects limits."""
@@ -268,13 +274,14 @@ class SessionAnalyzer:
         self, raw_data: Dict[str, Any]
     ) -> Optional[Dict[str, Any]]:
         """Process system messages for limit detection."""
+        if raw_data.get("subtype") in _NON_NOTICE_SUBTYPES:
+            return None
+
         content = raw_data.get("content", "")
-        if not isinstance(content, str):
+        if not isinstance(content, str) or not _LIMIT_WORD_RE.search(content):
             return None
 
         content_lower = content.lower()
-        if "limit" not in content_lower and "rate" not in content_lower:
-            return None
 
         timestamp_str = raw_data.get("timestamp")
         if not timestamp_str:
