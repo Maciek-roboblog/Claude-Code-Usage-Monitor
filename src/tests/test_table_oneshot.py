@@ -84,6 +84,27 @@ def test_daily_json_returns_table_rows_in_display_timezone(
     assert [r["date"] for r in payload["rows"]] == ["2026-11-24", "2026-11-25"]
     assert payload["rows"][0]["total_cost"] == pytest.approx(2.0)
     assert payload["totals"]["total_cost"] == pytest.approx(4.0)
+    assert payload["totals"]["cost_estimated"] is False
+    assert payload["totals"]["estimated_models"] == []
+
+
+@pytest.mark.parametrize("view", ["daily", "monthly"])
+def test_json_totals_flag_estimates_across_periods(
+    data_dir: Path, capsys: pytest.CaptureFixture[str], view: str
+) -> None:
+    log = data_dir / "p" / "s.jsonl"
+    log.write_text(
+        log.read_text().replace("claude-sonnet-5-5", "claude-mythos-preview", 1)
+    )
+
+    code, out, _ = _run(data_dir, "--view", view, "--output", "json", capsys=capsys)
+    assert code == 0
+    payload = json.loads(out)
+    assert payload["rows"][0]["cost_estimated"] is True
+    if view == "daily":
+        assert payload["rows"][1]["cost_estimated"] is False
+    assert payload["totals"]["cost_estimated"] is True
+    assert payload["totals"]["estimated_models"] == ["claude-mythos-preview"]
 
 
 def test_json_stdout_stays_valid_with_write_state_warning(
