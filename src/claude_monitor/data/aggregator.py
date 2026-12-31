@@ -282,6 +282,7 @@ class UsageAggregator:
             Dictionary with total statistics
         """
         total_stats = AggregatedStats()
+        estimated_models = set()
 
         for data in aggregated_data:
             total_stats.input_tokens += data.get("input_tokens", 0)
@@ -290,6 +291,9 @@ class UsageAggregator:
             total_stats.cache_read_tokens += data.get("cache_read_tokens", 0)
             total_stats.cost += data.get("total_cost", 0.0)
             total_stats.count += data.get("entries_count", 0)
+            if data.get("cost_estimated"):
+                total_stats.cost_estimated = True
+                estimated_models.update(data.get("estimated_models", []))
 
         return {
             "input_tokens": total_stats.input_tokens,
@@ -303,6 +307,8 @@ class UsageAggregator:
                 + total_stats.cache_read_tokens
             ),
             "total_cost": total_stats.cost,
+            "cost_estimated": total_stats.cost_estimated,
+            "estimated_models": sorted(estimated_models),
             "entries_count": total_stats.count,
         }
 
