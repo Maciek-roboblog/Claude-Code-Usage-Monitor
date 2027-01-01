@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 # System entries whose text is conversation or command output, not a notice from
 # Claude Code, so a mention of limits in them says nothing about the account.
-_NON_NOTICE_SUBTYPES = frozenset({"away_summary", "local_command"})
+_NON_NOTICE_SUBTYPES = ("away_summary", "local_command")
 # Letter lookarounds instead of \b, so that "rate_limit_error" still matches.
 _LIMIT_WORD_RE = re.compile(r"(?<![a-z])limit(?:s|ed|ing)?(?![a-z])", re.IGNORECASE)
 

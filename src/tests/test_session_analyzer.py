@@ -394,6 +394,19 @@ class TestSessionAnalyzer:
 
         assert limits == []
 
+    def test_malformed_system_subtype_does_not_stop_limit_detection(self) -> None:
+        limits = SessionAnalyzer().detect_limits(
+            [
+                {"type": "system", "subtype": [], "content": "Generated output"},
+                {
+                    "type": "system",
+                    "timestamp": "2024-01-01T12:00:00Z",
+                    "content": "Usage limits reached",
+                },
+            ]
+        )
+        assert [limit["type"] for limit in limits] == ["system_limit"]
+
     def test_is_opus_limit(self) -> None:
         """Test _is_opus_limit detection."""
         analyzer = SessionAnalyzer()
