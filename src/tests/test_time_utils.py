@@ -475,6 +475,14 @@ class TestTimezoneHandler:
         result = handler.parse_timestamp("2024-01-01T12:00:00.5-0530")
         assert result == datetime(2024, 1, 1, 17, 30, 0, 500000, tzinfo=pytz.UTC)
 
+    def test_offset_parser_preserves_seconds_and_rejects_trailing_text(self) -> None:
+        handler = TimezoneHandler()
+        result = handler.parse_timestamp("2024-01-01T12:00:00+02:00:30")
+        assert result == datetime(2024, 1, 1, 9, 59, 30, tzinfo=pytz.UTC)
+        assert handler.parse_timestamp("2024-01-01T12:00:00+0200x") is None
+        assert handler.parse_timestamp("2024-01-01T12:00:00+02:00x") is None
+        assert handler.format_datetime(result)
+
     def test_parse_timestamp_iso_with_microseconds(self) -> None:
         """Test parsing ISO timestamp with microseconds."""
         handler = TimezoneHandler()

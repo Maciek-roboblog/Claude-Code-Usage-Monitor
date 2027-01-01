@@ -373,15 +373,18 @@ class TimezoneHandler:
             return None
 
         iso_tz_pattern: str = (
-            r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]\d{2}:?\d{2})?"
+            r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-].+)?"
         )
-        match: Optional[re.Match[str]] = re.match(iso_tz_pattern, timestamp_str)
+        match: Optional[re.Match[str]] = re.fullmatch(iso_tz_pattern, timestamp_str)
         if match:
             try:
                 base_str: str = match.group(1)
                 microseconds: str = match.group(2) or ""
                 tz_str: str = match.group(3) or ""
 
+                # Python 3.9/3.10 only accept 3 or 6 fractional digits.
+                if microseconds:
+                    microseconds = microseconds[:7].ljust(7, "0")
                 dt: datetime = datetime.fromisoformat(base_str + microseconds)
 
                 if tz_str == "Z":
@@ -455,7 +458,7 @@ class TimezoneHandler:
         """Format datetime with timezone info."""
         if use_12_hour is None:
             use_12_hour = TimeFormatDetector.get_preference(
-                timezone_name=dt.tzinfo.zone if dt.tzinfo else None
+                timezone_name=getattr(dt.tzinfo, "zone", None)
             )
 
         dt = self.ensure_timezone(dt)
