@@ -350,11 +350,11 @@ class PricingCalculator:
         is_fast = (speed or "").lower() == "fast" or model.lower().endswith("-fast")
         is_us = (inference_geo or "").lower() == "us"
 
-        # Create cache key
+        # A cached fallback must never bypass a strict lookup.
         cache_key = (
             f"{model}:{input_tokens}:{output_tokens}:"
             f"{cache_creation_tokens}:{cache_read_tokens}:"
-            f"{cache_creation_1h_tokens}:{is_fast}:{is_us}:{web_search_requests}"
+            f"{cache_creation_1h_tokens}:{is_fast}:{is_us}:{web_search_requests}:{strict}"
         )
 
         # Check cache
@@ -429,24 +429,17 @@ class PricingCalculator:
         # Try normalized model name first
         normalized = self._price_key(model)
 
-        # Check configured pricing
-        if normalized in self.pricing:
-            pricing = self.pricing[normalized]
-            # Ensure cache pricing exists
-            if "cache_creation" not in pricing:
-                pricing["cache_creation"] = pricing["input"] * 1.25
-            if "cache_read" not in pricing:
-                pricing["cache_read"] = pricing["input"] * 0.1
-            return pricing
-
-        # Check original model name
-        if model in self.pricing:
-            pricing = self.pricing[model]
-            if "cache_creation" not in pricing:
-                pricing["cache_creation"] = pricing["input"] * 1.25
-            if "cache_read" not in pricing:
-                pricing["cache_read"] = pricing["input"] * 0.1
-            return pricing
+        key = normalized if normalized in self.pricing else model
+        if key in self.pricing:
+            pricing = self.pricing[key]
+            if "cache_creation" in pricing and "cache_read" in pricing:
+                return pricing
+            # Aliases and caller-supplied tables may share the same row.
+            return {
+                "cache_creation": pricing["input"] * 1.25,
+                "cache_read": pricing["input"] * 0.1,
+                **pricing,
+            }
 
         # If strict mode, raise KeyError for unknown models
         if strict:

@@ -228,6 +228,23 @@ class TestPricingCalculator:
         )
         assert cost == 0.0
 
+    def test_cached_fallback_does_not_bypass_strict_mode(
+        self, calculator: PricingCalculator
+    ) -> None:
+        calculator.calculate_cost("unknown-model", input_tokens=1000)
+        with pytest.raises(KeyError):
+            calculator.calculate_cost("unknown-model", input_tokens=1000, strict=True)
+
+    def test_cache_rates_leave_custom_pricing_and_aliases_untouched(self) -> None:
+        shared = {"input": 2.0, "output": 5.0}
+        custom = {"model-a": shared, "model-b": shared}
+        calculator = PricingCalculator(custom)
+        rates = calculator._get_pricing_for_model("model-a")
+        assert rates["cache_creation"] == 2.5
+        assert rates["cache_read"] == 0.2
+        assert custom["model-a"] is custom["model-b"] is shared
+        assert calculator.pricing["model-b"] == {"input": 2.0, "output": 5.0}
+
     def test_calculate_cost_unknown_model(self, calculator: PricingCalculator) -> None:
         """Test cost calculation for unknown model (should raise KeyError in strict mode)."""
         with pytest.raises(KeyError):

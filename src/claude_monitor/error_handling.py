@@ -48,9 +48,13 @@ def report_error(
             extra=extra_data,
         )
     except Exception:
-        # If logging itself fails, we can't do much more than silently continue
-        # to avoid cascading failures
-        pass
+        # Keep the fallback independent of the logger and private exception details.
+        try:
+            sys.stderr.write(
+                f"[{component}] failed to log {type(exception).__name__}\n"
+            )
+        except Exception:
+            pass
 
 
 def report_file_error(

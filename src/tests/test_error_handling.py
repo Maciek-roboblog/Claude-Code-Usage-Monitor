@@ -150,7 +150,10 @@ class TestReportError:
 
     @patch("claude_monitor.error_handling.logging.getLogger")
     def test_report_error_exception_handling(
-        self, mock_get_logger: Mock, sample_exception: ValueError
+        self,
+        mock_get_logger: Mock,
+        sample_exception: ValueError,
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
         """Test that logging exceptions are handled gracefully."""
         mock_logger = Mock()
@@ -158,11 +161,8 @@ class TestReportError:
         # Make logger raise an exception
         mock_logger.error.side_effect = Exception("Logging failed")
 
-        # Should not raise exception
-        try:
-            report_error(exception=sample_exception, component="test_component")
-        except Exception:
-            pytest.fail("report_error should handle logging exceptions gracefully")
+        report_error(exception=sample_exception, component="test_component")
+        assert capsys.readouterr().err == "[test_component] failed to log ValueError\n"
 
     def test_report_error_none_exception(self) -> None:
         """Test error reporting with None exception."""
