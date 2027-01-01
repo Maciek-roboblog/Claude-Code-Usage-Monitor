@@ -12,6 +12,7 @@ import urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -1012,7 +1013,17 @@ def test_gate2_r2_invariants_repr_health_semantic_cl_and_project_lock(
                 enabled=True, worker_url=f"http://127.0.0.1:{dup_port}", project="p1"
             )
         )
-        assert dup_client.health()["error"] == "invalid_content_length"
+        # Patched http.client versions reject conflicting lengths before decoding.
+        result = dup_client.health()
+        assert result["ok"] is False
+        assert result["error"] in {"invalid_content_length", "protocol_error"}
+        headers = http.client.HTTPMessage()
+        headers.add_header("Content-Length", "12")
+        headers.add_header("Content-Length", "15")
+        assert dup_client._parse_content_length(SimpleNamespace(headers=headers)) == (
+            None,
+            "invalid_content_length",
+        )
     finally:
         dt.join(timeout=2.0)
         dup_srv.close()
