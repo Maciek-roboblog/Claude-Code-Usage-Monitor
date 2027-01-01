@@ -403,6 +403,57 @@ class TestUsageAggregator:
         assert len(result) == 1
         assert result[0]["month"] == "2024-02"
 
+    @pytest.mark.parametrize(
+        ("mode", "lower", "upper", "expected"),
+        [
+            ("daily", "2024-01-15", "2024-01-31", ["2024-01-15", "2024-01-31"]),
+            ("daily", None, "2024-01-01", ["2024-01-01"]),
+            ("monthly", "2024-02", None, ["2024-02"]),
+            ("monthly", "2024-02", "2024-02", ["2024-02"]),
+        ],
+    )
+    def test_filter_inclusive_periods(
+        self, sample_entries, mode, lower, upper, expected
+    ):
+        aggregator = UsageAggregator(".", mode, date_from=lower, date_to=upper)
+        with patch(
+            "claude_monitor.data.reader.load_usage_entries",
+            return_value=(sample_entries, None),
+        ):
+            rows = aggregator.aggregate()
+        key = "date" if mode == "daily" else "month"
+        assert [row[key] for row in rows] == expected
+        if mode == "monthly":
+            assert rows[0]["entries_count"] == 3  # Includes leap day.
+
+    @pytest.mark.parametrize(
+        ("mode", "reset", "period"),
+        [
+            ("daily", None, "2026-07-01"),
+            ("daily", 4, "2026-06-30"),
+            ("monthly", 4, "2026-07"),
+        ],
+    )
+    def test_filter_uses_display_period(self, sample_usage_entry, mode, reset, period):
+        # 00:30 on July 1 in Warsaw, before the optional daily reset.
+        sample_usage_entry.timestamp = datetime(
+            2026, 6, 30, 22, 30, tzinfo=timezone.utc
+        )
+        aggregator = UsageAggregator(
+            ".",
+            mode,
+            timezone="Europe/Warsaw",
+            reset_hour=reset,
+            date_from=period,
+            date_to=period,
+        )
+        with patch(
+            "claude_monitor.data.reader.load_usage_entries",
+            return_value=([sample_usage_entry], None),
+        ):
+            rows = aggregator.aggregate()
+        assert rows[0]["date" if mode == "daily" else "month"] == period
+
     def test_aggregate_from_blocks_daily(
         self, aggregator: UsageAggregator, sample_entries: List[UsageEntry]
     ) -> None:

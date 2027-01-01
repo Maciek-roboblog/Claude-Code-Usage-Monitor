@@ -203,6 +203,8 @@ claude-monitor --help
 | --refresh-per-second | float | 0.75 | Display refresh rate in Hz (0.1-20.0) |
 | --reset-hour | int | None | Daily reset hour (0-23) |
 | --date-format | string | None | Date format for daily/monthly table periods |
+| --from | string | None | Start of date range, inclusive. daily: `YYYY-MM-DD`, monthly: `YYYY-MM`. May be used alone |
+| --to | string | None | End of date range, inclusive. daily: `YYYY-MM-DD`, monthly: `YYYY-MM`. May be used alone |
 | --abbreviate-tokens | flag | False | Abbreviate token counts in table views |
 | --sparklines | flag | False | Show opt-in sparklines in table views |
 | --filter-models | string | all | Use all models, or anthropic to exclude routed non-Claude models |
@@ -216,6 +218,20 @@ claude-monitor --help
 | --debug | flag | False | Enable debug logging |
 | --version, -v | flag | False | Show version information |
 | --clear | flag | False | Clear saved configuration |
+
+#### Filtering daily/monthly views by date range
+
+Use either or both flags to include a range of days or months. Dates follow
+`--timezone` and, for daily views, `--reset-hour`. The filter applies only to
+this invocation. It does not change which entries are saved with `--warehouse`.
+
+```bash
+claude-monitor --view daily --from 2026-06-01 --to 2026-06-15
+claude-monitor --view monthly --from 2026-01 --output json
+```
+
+These views use local session logs. Older periods may be missing if Claude
+Code has already removed logs according to its [`cleanupPeriodDays` setting](https://code.claude.com/docs/en/settings).
 
 #### Plan Options
 

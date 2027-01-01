@@ -86,6 +86,26 @@ def test_daily_json_returns_table_rows_in_display_timezone(
     assert payload["totals"]["total_cost"] == pytest.approx(4.0)
 
 
+def test_daily_range_filters_json_rows_and_totals(
+    data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out, _ = _run(
+        data_dir,
+        "--view",
+        "daily",
+        "--from",
+        "2026-11-25",
+        "--to=2026-11-25",
+        "--output",
+        "json",
+        capsys=capsys,
+    )
+    assert code == 0
+    payload = json.loads(out)
+    assert [row["date"] for row in payload["rows"]] == ["2026-11-25"]
+    assert payload["totals"]["total_cost"] == pytest.approx(2.0)
+
+
 def test_json_stdout_stays_valid_with_write_state_warning(
     data_dir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

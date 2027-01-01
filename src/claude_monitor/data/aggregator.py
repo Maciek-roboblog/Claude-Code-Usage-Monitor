@@ -108,6 +108,8 @@ class UsageAggregator:
         reset_hour: Optional[int] = None,
         filter_models: str = "all",
         warehouse: Optional[UsageWarehouse] = None,
+        date_from: Optional[str] = None,
+        date_to: Optional[str] = None,
     ):
         """Initialize the aggregator.
 
@@ -120,6 +122,8 @@ class UsageAggregator:
                 midnight, so e.g. 02:00 with ``reset_hour=4`` counts toward the
                 previous day. Only affects daily aggregation, not the 5h window.
                 Applied on top of ``timezone``.
+            date_from: First included period (YYYY-MM-DD or YYYY-MM).
+            date_to: Last included period in the same format.
             warehouse: Optional warehouse that receives the loaded entries
                 (and detected limit events) on aggregate(), best-effort.
         """
@@ -128,6 +132,8 @@ class UsageAggregator:
         self.timezone = timezone
         self.reset_hour = reset_hour
         self.filter_models = filter_models
+        self.date_from = date_from
+        self.date_to = date_to
         self.warehouse = warehouse
         self.warehouse_error: Optional[str] = None
         self.timezone_handler = TimezoneHandler()
@@ -171,8 +177,12 @@ class UsageAggregator:
             if end_date and entry.timestamp > end_date:
                 continue
 
-            # Get period key
+            # Compare ISO keys after timezone and daily reset adjustments.
             period_key = period_key_func(entry.timestamp)
+            if self.date_from and period_key < self.date_from:
+                continue
+            if self.date_to and period_key > self.date_to:
+                continue
 
             # Get or create period aggregate
             if period_key not in period_data:
